@@ -1,0 +1,8 @@
+{
+  "service": "Lumbar spine MRI",
+  "note": "Made-up sample for development. Not a real payer policy.",
+  "criteria": [
+    {"id": "pain_duration", "question": "Has low back pain lasted at least 6 weeks?"},
+    {"id": "conservative_care", "question": "Has the patient tried physical therapy or medicine first?"}
+  ]
+}

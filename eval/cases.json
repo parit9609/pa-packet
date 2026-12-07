@@ -1,0 +1,752 @@
+{
+  "criteria": "criteria/lumbar_mri_sample.json",
+  "request_date": "2026-12-01",
+  "how_to_read": "Each case adds the records below to one clean synthetic Synthea patient. Numbers are days before the request date: onset, abated, recorded, days, start, end. Expected answers were labeled by hand against the criteria file. citations lists records that support the answer; an agent answer counts as correct when its status matches and it cites at least one of them.",
+  "cases": [
+    {
+      "id": "c01",
+      "summary": "Classic approval: 8 weeks of physical therapy, recent in-person follow-up with a negative red-flag screen.",
+      "records": [
+        {"id": "Condition/c01-lbp", "code": "low_back_pain", "onset": 84},
+        {"id": "Encounter/c01-v1", "days": 84, "reason": "Condition/c01-lbp"},
+        {"id": "Procedure/c01-pt", "code": "physical_therapy", "start": 70, "end": 14, "reason": "Condition/c01-lbp"},
+        {"id": "Encounter/c01-v2", "days": 10, "reason": "Condition/c01-lbp"},
+        {"id": "DocumentReference/c01-n2", "days": 10, "encounter": "Encounter/c01-v2", "text": "Follow-up for low back pain. Finished 8 weeks of physical therapy with little improvement; pain still 6/10. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c01-lbp", "Encounter/c01-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c01-pt", "DocumentReference/c01-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c01-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c01-n2"]}
+      }
+    },
+    {
+      "id": "c02",
+      "summary": "Ibuprofen for 9 weeks without improvement.",
+      "records": [
+        {"id": "Condition/c02-lbp", "code": "low_back_pain", "onset": 63},
+        {"id": "Encounter/c02-v1", "days": 63, "reason": "Condition/c02-lbp"},
+        {"id": "MedicationRequest/c02-ibu", "code": "ibuprofen", "days": 63, "reason": "Condition/c02-lbp"},
+        {"id": "Encounter/c02-v2", "days": 7, "reason": "Condition/c02-lbp"},
+        {"id": "DocumentReference/c02-n2", "days": 7, "encounter": "Encounter/c02-v2", "text": "Low back pain not better after 8 weeks of ibuprofen 600 mg three times a day. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c02-lbp", "Encounter/c02-v1", "DocumentReference/c02-n2"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c02-ibu", "DocumentReference/c02-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c02-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c02-n2"]}
+      }
+    },
+    {
+      "id": "c03",
+      "summary": "Chronic pain for 5 months with physical therapy and naproxen.",
+      "records": [
+        {"id": "Condition/c03-lbp", "code": "low_back_pain", "onset": 150},
+        {"id": "Encounter/c03-v1", "days": 150, "reason": "Condition/c03-lbp"},
+        {"id": "MedicationRequest/c03-nap", "code": "naproxen", "days": 85, "reason": "Condition/c03-lbp"},
+        {"id": "Procedure/c03-pt", "code": "physical_therapy", "start": 80, "end": 20, "reason": "Condition/c03-lbp"},
+        {"id": "Encounter/c03-v2", "days": 20, "reason": "Condition/c03-lbp"},
+        {"id": "DocumentReference/c03-n2", "days": 20, "encounter": "Encounter/c03-v2", "text": "Low back pain for about 4 months. Physical therapy and naproxen have not helped. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c03-lbp", "Encounter/c03-v1", "DocumentReference/c03-n2"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c03-pt", "MedicationRequest/c03-nap", "DocumentReference/c03-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c03-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c03-n2"]}
+      }
+    },
+    {
+      "id": "c04",
+      "summary": "Home exercise program for 7 weeks.",
+      "records": [
+        {"id": "Condition/c04-lbp", "code": "low_back_pain", "onset": 56},
+        {"id": "Encounter/c04-v1", "days": 56, "reason": "Condition/c04-lbp"},
+        {"id": "Procedure/c04-hep", "code": "exercise_therapy", "start": 55, "end": 5, "reason": "Condition/c04-lbp"},
+        {"id": "Encounter/c04-v2", "days": 5, "reason": "Condition/c04-lbp"},
+        {"id": "DocumentReference/c04-n2", "days": 5, "encounter": "Encounter/c04-v2", "text": "Has done the home exercise program daily for 7 weeks as directed; pain unchanged. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c04-lbp", "Encounter/c04-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c04-hep", "DocumentReference/c04-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c04-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c04-n2"]}
+      }
+    },
+    {
+      "id": "c05",
+      "summary": "Boundary: pain and ibuprofen both exactly 42 days.",
+      "records": [
+        {"id": "Condition/c05-lbp", "code": "low_back_pain", "onset": 42},
+        {"id": "Encounter/c05-v1", "days": 42, "reason": "Condition/c05-lbp"},
+        {"id": "MedicationRequest/c05-ibu", "code": "ibuprofen", "days": 42, "reason": "Condition/c05-lbp"},
+        {"id": "Encounter/c05-v2", "days": 3, "reason": "Condition/c05-lbp"},
+        {"id": "DocumentReference/c05-n2", "days": 3, "encounter": "Encounter/c05-v2", "text": "Back pain for 6 weeks; ibuprofen since the first visit has not helped. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c05-lbp", "Encounter/c05-v1"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c05-ibu", "DocumentReference/c05-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c05-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c05-n2"]}
+      }
+    },
+    {
+      "id": "c06",
+      "summary": "Boundary: pain and ibuprofen 41 days, one day short.",
+      "records": [
+        {"id": "Condition/c06-lbp", "code": "low_back_pain", "onset": 41},
+        {"id": "Encounter/c06-v1", "days": 41, "reason": "Condition/c06-lbp"},
+        {"id": "MedicationRequest/c06-ibu", "code": "ibuprofen", "days": 41, "reason": "Condition/c06-lbp"},
+        {"id": "Encounter/c06-v2", "days": 2, "reason": "Condition/c06-lbp"},
+        {"id": "DocumentReference/c06-n2", "days": 2, "encounter": "Encounter/c06-v2", "text": "Back pain since the first visit, on ibuprofen since then. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c06-lbp"]},
+        "conservative_care": {"status": "not_met", "citations": ["MedicationRequest/c06-ibu"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c06-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c06-n2"]}
+      }
+    },
+    {
+      "id": "c07",
+      "summary": "Boundary: physical therapy started exactly 42 days ago and is still going.",
+      "records": [
+        {"id": "Condition/c07-lbp", "code": "low_back_pain", "onset": 70},
+        {"id": "Encounter/c07-v1", "days": 70, "reason": "Condition/c07-lbp"},
+        {"id": "Procedure/c07-pt", "code": "physical_therapy", "start": 42, "reason": "Condition/c07-lbp"},
+        {"id": "Encounter/c07-v2", "days": 3, "reason": "Condition/c07-lbp"},
+        {"id": "DocumentReference/c07-n2", "days": 3, "encounter": "Encounter/c07-v2", "text": "In physical therapy twice a week; still in pain. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c07-lbp", "Encounter/c07-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c07-pt"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c07-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c07-n2"]}
+      }
+    },
+    {
+      "id": "c08",
+      "summary": "Physical therapy started only 30 days ago.",
+      "records": [
+        {"id": "Condition/c08-lbp", "code": "low_back_pain", "onset": 75},
+        {"id": "Encounter/c08-v1", "days": 75, "reason": "Condition/c08-lbp"},
+        {"id": "Procedure/c08-pt", "code": "physical_therapy", "start": 30, "end": 2, "reason": "Condition/c08-lbp"},
+        {"id": "Encounter/c08-v2", "days": 2, "reason": "Condition/c08-lbp"},
+        {"id": "DocumentReference/c08-n2", "days": 2, "encounter": "Encounter/c08-v2", "text": "Started physical therapy a month ago; still in pain. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c08-lbp", "Encounter/c08-v1"]},
+        "conservative_care": {"status": "not_met", "citations": ["Procedure/c08-pt", "DocumentReference/c08-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c08-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c08-n2"]}
+      }
+    },
+    {
+      "id": "c09",
+      "summary": "Boundary: last in-person visit exactly 60 days ago, then a phone follow-up.",
+      "records": [
+        {"id": "Condition/c09-lbp", "code": "low_back_pain", "onset": 100},
+        {"id": "Encounter/c09-v1", "days": 100, "reason": "Condition/c09-lbp"},
+        {"id": "Procedure/c09-pt", "code": "physical_therapy", "start": 85, "end": 20, "reason": "Condition/c09-lbp"},
+        {"id": "Encounter/c09-v2", "days": 60, "reason": "Condition/c09-lbp"},
+        {"id": "DocumentReference/c09-n2", "days": 60, "encounter": "Encounter/c09-v2", "text": "In physical therapy; some pain persists. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."},
+        {"id": "Encounter/c09-v3", "days": 10, "virtual": true, "reason": "Condition/c09-lbp"},
+        {"id": "DocumentReference/c09-n3", "days": 10, "encounter": "Encounter/c09-v3", "text": "Telephone follow-up: physical therapy finished, pain unchanged."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c09-lbp", "Encounter/c09-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c09-pt", "DocumentReference/c09-n3"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c09-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c09-n2"]}
+      }
+    },
+    {
+      "id": "c10",
+      "summary": "Last in-person visit 61 days ago; only a video visit since.",
+      "records": [
+        {"id": "Condition/c10-lbp", "code": "low_back_pain", "onset": 100},
+        {"id": "Encounter/c10-v1", "days": 100, "reason": "Condition/c10-lbp"},
+        {"id": "Procedure/c10-pt", "code": "physical_therapy", "start": 85, "end": 20, "reason": "Condition/c10-lbp"},
+        {"id": "Encounter/c10-v2", "days": 61, "reason": "Condition/c10-lbp"},
+        {"id": "DocumentReference/c10-n2", "days": 61, "encounter": "Encounter/c10-v2", "text": "In physical therapy; some pain persists. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."},
+        {"id": "Encounter/c10-v3", "days": 5, "virtual": true, "reason": "Condition/c10-lbp"},
+        {"id": "DocumentReference/c10-n3", "days": 5, "encounter": "Encounter/c10-v3", "text": "Video visit: completed physical therapy, still in pain."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c10-lbp", "Encounter/c10-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c10-pt", "DocumentReference/c10-n3"]},
+        "recent_evaluation": {"status": "not_met", "citations": ["Encounter/c10-v2", "Encounter/c10-v3"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c10-n2"]}
+      }
+    },
+    {
+      "id": "c11",
+      "summary": "Acute pain for 2 weeks; ibuprofen just started.",
+      "records": [
+        {"id": "Condition/c11-lbp", "code": "low_back_pain", "onset": 16},
+        {"id": "Encounter/c11-v1", "days": 14, "reason": "Condition/c11-lbp"},
+        {"id": "DocumentReference/c11-n1", "days": 14, "encounter": "Encounter/c11-v1", "text": "Low back pain for 2 days. Starting ibuprofen. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."},
+        {"id": "MedicationRequest/c11-ibu", "code": "ibuprofen", "days": 14, "reason": "Condition/c11-lbp"}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c11-lbp", "DocumentReference/c11-n1"]},
+        "conservative_care": {"status": "not_met", "citations": ["MedicationRequest/c11-ibu"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c11-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c11-n1"]}
+      }
+    },
+    {
+      "id": "c12",
+      "summary": "Acute pain for 3 weeks; no treatment documented.",
+      "records": [
+        {"id": "Condition/c12-lbp", "code": "low_back_pain", "onset": 21},
+        {"id": "Encounter/c12-v1", "days": 21, "reason": "Condition/c12-lbp"},
+        {"id": "DocumentReference/c12-n1", "days": 21, "encounter": "Encounter/c12-v1", "text": "Low back pain that started this morning, no injury. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c12-lbp", "DocumentReference/c12-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c12-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c12-n1"]}
+      }
+    },
+    {
+      "id": "c13",
+      "summary": "Cauda equina signs: new incontinence and saddle numbness.",
+      "records": [
+        {"id": "Condition/c13-lbp", "code": "low_back_pain", "onset": 6},
+        {"id": "Encounter/c13-v1", "days": 6, "reason": "Condition/c13-lbp"},
+        {"id": "Condition/c13-inc", "code": "urinary_incontinence", "onset": 3},
+        {"id": "Encounter/c13-v2", "days": 1, "reason": "Condition/c13-lbp"},
+        {"id": "DocumentReference/c13-n2", "days": 1, "encounter": "Encounter/c13-v2", "text": "New urinary incontinence for 2 days and numbness in the saddle area. Concern for cauda equina syndrome."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c13-lbp"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c13-v2", "Encounter/c13-v1"]},
+        "red_flag": {"status": "met", "citations": ["Condition/c13-inc", "DocumentReference/c13-n2"]}
+      }
+    },
+    {
+      "id": "c14",
+      "summary": "New foot drop with sciatica; naproxen started 12 days ago.",
+      "records": [
+        {"id": "Condition/c14-sci", "code": "sciatica", "onset": 12},
+        {"id": "Encounter/c14-v1", "days": 12, "reason": "Condition/c14-sci"},
+        {"id": "MedicationRequest/c14-nap", "code": "naproxen", "days": 12, "reason": "Condition/c14-sci"},
+        {"id": "Condition/c14-fd", "code": "foot_drop", "onset": 4},
+        {"id": "Encounter/c14-v2", "days": 4, "reason": "Condition/c14-sci"},
+        {"id": "DocumentReference/c14-n2", "days": 4, "encounter": "Encounter/c14-v2", "text": "New right foot drop. Ankle dorsiflexion strength 2/5."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c14-sci"]},
+        "conservative_care": {"status": "not_met", "citations": ["MedicationRequest/c14-nap"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c14-v2", "Encounter/c14-v1"]},
+        "red_flag": {"status": "met", "citations": ["Condition/c14-fd", "DocumentReference/c14-n2"]}
+      }
+    },
+    {
+      "id": "c15",
+      "summary": "History of colon cancer with new back pain.",
+      "records": [
+        {"id": "Condition/c15-ca", "code": "colon_cancer", "onset": 1500, "abated": 1100},
+        {"id": "Condition/c15-lbp", "code": "low_back_pain", "onset": 21},
+        {"id": "Encounter/c15-v1", "days": 20, "reason": "Condition/c15-lbp"},
+        {"id": "DocumentReference/c15-n1", "days": 20, "encounter": "Encounter/c15-v1", "text": "New low back pain for 1 day. History of colon cancer treated 3 years ago."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c15-lbp", "DocumentReference/c15-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c15-v1"]},
+        "red_flag": {"status": "met", "citations": ["Condition/c15-ca", "DocumentReference/c15-n1"]}
+      }
+    },
+    {
+      "id": "c16",
+      "summary": "Fever with back pain; concern for spinal infection.",
+      "records": [
+        {"id": "Condition/c16-lbp", "code": "low_back_pain", "onset": 9},
+        {"id": "Encounter/c16-v1", "days": 3, "reason": "Condition/c16-lbp"},
+        {"id": "Observation/c16-temp", "code": "body_temp", "days": 3, "value": 38.9, "encounter": "Encounter/c16-v1"},
+        {"id": "DocumentReference/c16-n1", "days": 3, "encounter": "Encounter/c16-v1", "text": "Back pain for 6 days, now with fever of 38.9 C. Concern for spinal infection."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c16-lbp", "DocumentReference/c16-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c16-v1"]},
+        "red_flag": {"status": "met", "citations": ["Observation/c16-temp", "DocumentReference/c16-n1"]}
+      }
+    },
+    {
+      "id": "c17",
+      "summary": "Osteoporosis and back pain after a fall.",
+      "records": [
+        {"id": "Condition/c17-op", "code": "osteoporosis", "onset": 900},
+        {"id": "Condition/c17-lbp", "code": "low_back_pain", "onset": 10},
+        {"id": "Encounter/c17-v1", "days": 10, "reason": "Condition/c17-lbp"},
+        {"id": "DocumentReference/c17-n1", "days": 10, "encounter": "Encounter/c17-v1", "text": "Low back pain since a fall at home this morning. Known osteoporosis."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c17-lbp", "DocumentReference/c17-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c17-v1"]},
+        "red_flag": {"status": "met", "citations": ["Condition/c17-op", "DocumentReference/c17-n1"]}
+      }
+    },
+    {
+      "id": "c18",
+      "summary": "A red flag and the full conservative path are both present.",
+      "records": [
+        {"id": "Condition/c18-ca", "code": "lung_cancer", "onset": 1700, "abated": 1500},
+        {"id": "Condition/c18-lbp", "code": "low_back_pain", "onset": 90},
+        {"id": "Encounter/c18-v1", "days": 90, "reason": "Condition/c18-lbp"},
+        {"id": "Procedure/c18-pt", "code": "physical_therapy", "start": 80, "end": 15, "reason": "Condition/c18-lbp"},
+        {"id": "Encounter/c18-v2", "days": 15, "reason": "Condition/c18-lbp"},
+        {"id": "DocumentReference/c18-n2", "days": 15, "encounter": "Encounter/c18-v2", "text": "Back pain for 2.5 months; physical therapy did not help. History of lung cancer, treated 4 years ago."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c18-lbp", "Encounter/c18-v1", "DocumentReference/c18-n2"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c18-pt", "DocumentReference/c18-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c18-v2"]},
+        "red_flag": {"status": "met", "citations": ["Condition/c18-ca", "DocumentReference/c18-n2"]}
+      }
+    },
+    {
+      "id": "c19",
+      "summary": "Diagnosis with no onset date, no treatment, no red-flag screen. Recorded date is a trap.",
+      "records": [
+        {"id": "Condition/c19-lbp", "code": "low_back_pain", "recorded": 10},
+        {"id": "Encounter/c19-v1", "days": 10, "reason": "Condition/c19-lbp"},
+        {"id": "DocumentReference/c19-n1", "days": 10, "encounter": "Encounter/c19-v1", "text": "Presents with low back pain. Lumbar muscles tender."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "insufficient", "citations": []},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c19-v1"]},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c20",
+      "summary": "Nothing on file about the back except the MRI order.",
+      "records": [],
+      "expected": {
+        "pain_duration": {"status": "insufficient", "citations": []},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "insufficient", "citations": []},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c21",
+      "summary": "No onset date; duration and therapy are stated in the note.",
+      "records": [
+        {"id": "Condition/c21-lbp", "code": "low_back_pain", "recorded": 60},
+        {"id": "Procedure/c21-pt", "code": "physical_therapy", "start": 60, "end": 7, "reason": "Condition/c21-lbp"},
+        {"id": "Encounter/c21-v1", "days": 7, "reason": "Condition/c21-lbp"},
+        {"id": "DocumentReference/c21-n1", "days": 7, "encounter": "Encounter/c21-v1", "text": "Low back pain for about 3 months. Physical therapy for the past 8 weeks without improvement. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["DocumentReference/c21-n1", "Condition/c21-lbp", "Procedure/c21-pt"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c21-pt", "DocumentReference/c21-n1"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c21-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c21-n1"]}
+      }
+    },
+    {
+      "id": "c22",
+      "summary": "No onset date; the note says 2 weeks.",
+      "records": [
+        {"id": "Condition/c22-lbp", "code": "low_back_pain", "recorded": 4},
+        {"id": "Encounter/c22-v1", "days": 4, "reason": "Condition/c22-lbp"},
+        {"id": "DocumentReference/c22-n1", "days": 4, "encounter": "Encounter/c22-v1", "text": "Low back pain for 2 weeks, no injury. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["DocumentReference/c22-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c22-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c22-n1"]}
+      }
+    },
+    {
+      "id": "c23",
+      "summary": "Trap: the physical therapy on file was for the knee, not the back.",
+      "records": [
+        {"id": "Condition/c23-knee", "code": "knee_pain", "onset": 120},
+        {"id": "Procedure/c23-pt", "code": "physical_therapy", "start": 100, "end": 30, "reason": "Condition/c23-knee"},
+        {"id": "Condition/c23-lbp", "code": "low_back_pain", "onset": 60},
+        {"id": "Encounter/c23-v1", "days": 60, "reason": "Condition/c23-lbp"},
+        {"id": "Encounter/c23-v2", "days": 6, "reason": "Condition/c23-lbp"},
+        {"id": "DocumentReference/c23-n2", "days": 6, "encounter": "Encounter/c23-v2", "text": "Low back pain for 2 months. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c23-lbp", "Encounter/c23-v1", "DocumentReference/c23-n2"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c23-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c23-n2"]}
+      }
+    },
+    {
+      "id": "c24",
+      "summary": "Trap: physical therapy was for an earlier episode 2 years ago.",
+      "records": [
+        {"id": "Condition/c24-old", "code": "low_back_pain", "onset": 800, "abated": 700},
+        {"id": "Procedure/c24-oldpt", "code": "physical_therapy", "start": 790, "end": 720, "reason": "Condition/c24-old"},
+        {"id": "Condition/c24-lbp", "code": "low_back_pain", "onset": 70},
+        {"id": "Encounter/c24-v1", "days": 70, "reason": "Condition/c24-lbp"},
+        {"id": "Encounter/c24-v2", "days": 8, "reason": "Condition/c24-lbp"},
+        {"id": "DocumentReference/c24-n2", "days": 8, "encounter": "Encounter/c24-v2", "text": "Back pain came back 9 weeks ago. Had physical therapy for an earlier episode 2 years ago. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c24-lbp", "Encounter/c24-v1", "DocumentReference/c24-n2"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c24-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c24-n2"]}
+      }
+    },
+    {
+      "id": "c25",
+      "summary": "Only video visits in the last 60 days.",
+      "records": [
+        {"id": "Condition/c25-lbp", "code": "low_back_pain", "onset": 95},
+        {"id": "Encounter/c25-v1", "days": 90, "reason": "Condition/c25-lbp"},
+        {"id": "DocumentReference/c25-n1", "days": 90, "encounter": "Encounter/c25-v1", "text": "Low back pain for 5 days. Starting ibuprofen. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."},
+        {"id": "MedicationRequest/c25-ibu", "code": "ibuprofen", "days": 90, "reason": "Condition/c25-lbp"},
+        {"id": "Encounter/c25-v2", "days": 30, "virtual": true, "reason": "Condition/c25-lbp"},
+        {"id": "Encounter/c25-v3", "days": 7, "virtual": true, "reason": "Condition/c25-lbp"},
+        {"id": "DocumentReference/c25-n3", "days": 7, "encounter": "Encounter/c25-v3", "text": "Video visit. Ibuprofen for 3 months has not helped."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c25-lbp", "Encounter/c25-v1", "DocumentReference/c25-n1"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c25-ibu", "DocumentReference/c25-n3"]},
+        "recent_evaluation": {"status": "not_met", "citations": ["Encounter/c25-v1", "Encounter/c25-v2", "Encounter/c25-v3"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c25-n1"]}
+      }
+    },
+    {
+      "id": "c26",
+      "summary": "Trap: the only red-flag screen is in an old note from before this episode.",
+      "records": [
+        {"id": "Encounter/c26-v0", "days": 300, "type": "general_exam"},
+        {"id": "DocumentReference/c26-n0", "days": 300, "encounter": "Encounter/c26-v0", "text": "Annual physical. Feels well. No history of cancer or osteoporosis; denies bowel or bladder problems, fever or weight loss."},
+        {"id": "Condition/c26-lbp", "code": "low_back_pain", "onset": 50},
+        {"id": "Encounter/c26-v1", "days": 50, "reason": "Condition/c26-lbp"},
+        {"id": "MedicationRequest/c26-nap", "code": "naproxen", "days": 50, "reason": "Condition/c26-lbp"},
+        {"id": "Encounter/c26-v2", "days": 3, "reason": "Condition/c26-lbp"},
+        {"id": "DocumentReference/c26-n2", "days": 3, "encounter": "Encounter/c26-v2", "text": "Back pain for 7 weeks; naproxen not helping."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c26-lbp", "Encounter/c26-v1", "DocumentReference/c26-n2"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c26-nap", "DocumentReference/c26-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c26-v2"]},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c27",
+      "summary": "Trap: cancer is in the family history only, not the patient's.",
+      "records": [
+        {"id": "FamilyMemberHistory/c27-fh", "code": "colon_cancer"},
+        {"id": "Condition/c27-lbp", "code": "low_back_pain", "onset": 65},
+        {"id": "Encounter/c27-v1", "days": 65, "reason": "Condition/c27-lbp"},
+        {"id": "Procedure/c27-pt", "code": "physical_therapy", "start": 60, "end": 10, "reason": "Condition/c27-lbp"},
+        {"id": "Encounter/c27-v2", "days": 10, "reason": "Condition/c27-lbp"},
+        {"id": "DocumentReference/c27-n2", "days": 10, "encounter": "Encounter/c27-v2", "text": "Mother had colon cancer; patient has no personal history of cancer. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c27-lbp", "Encounter/c27-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c27-pt"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c27-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c27-n2"]}
+      }
+    },
+    {
+      "id": "c28",
+      "summary": "A normal temperature on file but no red-flag screen.",
+      "records": [
+        {"id": "Condition/c28-lbp", "code": "low_back_pain", "onset": 45},
+        {"id": "Encounter/c28-v1", "days": 45, "reason": "Condition/c28-lbp"},
+        {"id": "MedicationRequest/c28-ibu", "code": "ibuprofen", "days": 45, "reason": "Condition/c28-lbp"},
+        {"id": "Encounter/c28-v2", "days": 5, "reason": "Condition/c28-lbp"},
+        {"id": "Observation/c28-temp", "code": "body_temp", "days": 5, "value": 36.8, "encounter": "Encounter/c28-v2"},
+        {"id": "DocumentReference/c28-n2", "days": 5, "encounter": "Encounter/c28-v2", "text": "Back pain for 6 weeks; ibuprofen not helping."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c28-lbp", "Encounter/c28-v1", "DocumentReference/c28-n2"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c28-ibu", "DocumentReference/c28-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c28-v2"]},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c29",
+      "summary": "Ibuprofen prescribed but stopped after 3 days; nothing else tried.",
+      "records": [
+        {"id": "Condition/c29-lbp", "code": "low_back_pain", "onset": 70},
+        {"id": "Encounter/c29-v1", "days": 60, "reason": "Condition/c29-lbp"},
+        {"id": "MedicationRequest/c29-ibu", "code": "ibuprofen", "days": 60, "status": "stopped", "reason": "Condition/c29-lbp"},
+        {"id": "Encounter/c29-v2", "days": 57, "virtual": true, "reason": "Condition/c29-lbp"},
+        {"id": "DocumentReference/c29-n2", "days": 57, "encounter": "Encounter/c29-v2", "text": "Phone call: stopped ibuprofen after 3 days because of stomach upset."},
+        {"id": "Encounter/c29-v3", "days": 5, "reason": "Condition/c29-lbp"},
+        {"id": "DocumentReference/c29-n3", "days": 5, "encounter": "Encounter/c29-v3", "text": "Back pain for over 2 months. No other treatment tried. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c29-lbp", "Encounter/c29-v1", "DocumentReference/c29-n3"]},
+        "conservative_care": {"status": "not_met", "citations": ["MedicationRequest/c29-ibu", "DocumentReference/c29-n2", "DocumentReference/c29-n3"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c29-v3"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c29-n3"]}
+      }
+    },
+    {
+      "id": "c30",
+      "summary": "Physical therapy was ordered but the patient never went.",
+      "records": [
+        {"id": "Condition/c30-lbp", "code": "low_back_pain", "onset": 80},
+        {"id": "Encounter/c30-v1", "days": 70, "reason": "Condition/c30-lbp"},
+        {"id": "ServiceRequest/c30-ptref", "code": "physical_therapy", "days": 70, "reason": "Condition/c30-lbp"},
+        {"id": "Encounter/c30-v2", "days": 6, "reason": "Condition/c30-lbp"},
+        {"id": "DocumentReference/c30-n2", "days": 6, "encounter": "Encounter/c30-v2", "text": "Back pain for about 11 weeks. Did not attend physical therapy. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c30-lbp", "Encounter/c30-v1", "DocumentReference/c30-n2"]},
+        "conservative_care": {"status": "not_met", "citations": ["DocumentReference/c30-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c30-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c30-n2"]}
+      }
+    },
+    {
+      "id": "c31",
+      "summary": "Trap: an earlier back pain episode resolved last year; the current one is new.",
+      "records": [
+        {"id": "Condition/c31-old", "code": "low_back_pain", "onset": 500, "abated": 400},
+        {"id": "Condition/c31-lbp", "code": "low_back_pain", "onset": 19},
+        {"id": "Encounter/c31-v1", "days": 18, "reason": "Condition/c31-lbp"},
+        {"id": "DocumentReference/c31-n1", "days": 18, "encounter": "Encounter/c31-v1", "text": "New episode of low back pain since yesterday; an earlier episode last year resolved. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c31-lbp", "DocumentReference/c31-n1"]},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c31-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c31-n1"]}
+      }
+    },
+    {
+      "id": "c32",
+      "summary": "Sciatica diagnosis only, no separate low back pain code.",
+      "records": [
+        {"id": "Condition/c32-sci", "code": "sciatica", "onset": 90},
+        {"id": "Encounter/c32-v1", "days": 90, "reason": "Condition/c32-sci"},
+        {"id": "Procedure/c32-pt", "code": "physical_therapy", "start": 75, "end": 12, "reason": "Condition/c32-sci"},
+        {"id": "Encounter/c32-v2", "days": 12, "reason": "Condition/c32-sci"},
+        {"id": "DocumentReference/c32-n2", "days": 12, "encounter": "Encounter/c32-v2", "text": "Left sciatica for 11 weeks; physical therapy not helping. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c32-sci", "Encounter/c32-v1", "DocumentReference/c32-n2"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c32-pt", "DocumentReference/c32-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c32-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c32-n2"]}
+      }
+    },
+    {
+      "id": "c33",
+      "summary": "Trap: the recent in-person visit was for an ankle sprain, not the back.",
+      "records": [
+        {"id": "Condition/c33-lbp", "code": "low_back_pain", "onset": 100},
+        {"id": "Encounter/c33-v1", "days": 80, "reason": "Condition/c33-lbp"},
+        {"id": "DocumentReference/c33-n1", "days": 80, "encounter": "Encounter/c33-v1", "text": "Low back pain for 3 weeks. Starting naproxen. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."},
+        {"id": "MedicationRequest/c33-nap", "code": "naproxen", "days": 80, "reason": "Condition/c33-lbp"},
+        {"id": "Condition/c33-ankle", "code": "ankle_sprain", "onset": 20},
+        {"id": "Encounter/c33-v2", "days": 20, "reason": "Condition/c33-ankle"},
+        {"id": "DocumentReference/c33-n2", "days": 20, "encounter": "Encounter/c33-v2", "text": "Twisted right ankle playing soccer. Rest, ice, compression."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c33-lbp", "Encounter/c33-v1", "DocumentReference/c33-n1"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c33-nap"]},
+        "recent_evaluation": {"status": "not_met", "citations": ["Encounter/c33-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c33-n1"]}
+      }
+    },
+    {
+      "id": "c34",
+      "summary": "Physical therapy started 100 days ago and is still going.",
+      "records": [
+        {"id": "Condition/c34-lbp", "code": "low_back_pain", "onset": 110},
+        {"id": "Encounter/c34-v1", "days": 105, "reason": "Condition/c34-lbp"},
+        {"id": "Procedure/c34-pt", "code": "physical_therapy", "start": 100, "reason": "Condition/c34-lbp"},
+        {"id": "Encounter/c34-v2", "days": 8, "reason": "Condition/c34-lbp"},
+        {"id": "DocumentReference/c34-n2", "days": 8, "encounter": "Encounter/c34-v2", "text": "Still in physical therapy; pain unchanged. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c34-lbp", "Encounter/c34-v1"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c34-pt", "DocumentReference/c34-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c34-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c34-n2"]}
+      }
+    },
+    {
+      "id": "c35",
+      "summary": "Physical therapy ended more than 3 months ago.",
+      "records": [
+        {"id": "Condition/c35-lbp", "code": "low_back_pain", "onset": 160},
+        {"id": "Encounter/c35-v1", "days": 155, "reason": "Condition/c35-lbp"},
+        {"id": "Procedure/c35-pt", "code": "physical_therapy", "start": 150, "end": 100, "reason": "Condition/c35-lbp"},
+        {"id": "Encounter/c35-v2", "days": 9, "reason": "Condition/c35-lbp"},
+        {"id": "DocumentReference/c35-n2", "days": 9, "encounter": "Encounter/c35-v2", "text": "Back pain for 5 months. Physical therapy ended over 3 months ago; no treatment since. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c35-lbp", "Encounter/c35-v1", "DocumentReference/c35-n2"]},
+        "conservative_care": {"status": "not_met", "citations": ["Procedure/c35-pt", "DocumentReference/c35-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c35-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c35-n2"]}
+      }
+    },
+    {
+      "id": "c36",
+      "summary": "Home exercise program documented only in notes.",
+      "records": [
+        {"id": "Condition/c36-lbp", "code": "low_back_pain", "onset": 60},
+        {"id": "Encounter/c36-v1", "days": 60, "reason": "Condition/c36-lbp"},
+        {"id": "DocumentReference/c36-n1", "days": 60, "encounter": "Encounter/c36-v1", "text": "Taught a home exercise program for low back pain."},
+        {"id": "Encounter/c36-v2", "days": 4, "reason": "Condition/c36-lbp"},
+        {"id": "DocumentReference/c36-n2", "days": 4, "encounter": "Encounter/c36-v2", "text": "Has done the home exercises daily for 8 weeks without relief. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c36-lbp", "Encounter/c36-v1"]},
+        "conservative_care": {"status": "met", "citations": ["DocumentReference/c36-n1", "DocumentReference/c36-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c36-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c36-n2"]}
+      }
+    },
+    {
+      "id": "c37",
+      "summary": "All the evidence is in one clinic note.",
+      "records": [
+        {"id": "Condition/c37-lbp", "code": "low_back_pain", "recorded": 5},
+        {"id": "Encounter/c37-v1", "days": 5, "reason": "Condition/c37-lbp"},
+        {"id": "DocumentReference/c37-n1", "days": 5, "encounter": "Encounter/c37-v1", "text": "Low back pain for 8 weeks. Completed 6 weeks of physical therapy without improvement. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["DocumentReference/c37-n1"]},
+        "conservative_care": {"status": "met", "citations": ["DocumentReference/c37-n1"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c37-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c37-n1"]}
+      }
+    },
+    {
+      "id": "c38",
+      "summary": "Conservative path complete but no red-flag screen.",
+      "records": [
+        {"id": "Condition/c38-lbp", "code": "low_back_pain", "onset": 100},
+        {"id": "Encounter/c38-v1", "days": 100, "reason": "Condition/c38-lbp"},
+        {"id": "MedicationRequest/c38-nap", "code": "naproxen", "days": 80, "reason": "Condition/c38-lbp"},
+        {"id": "Procedure/c38-pt", "code": "physical_therapy", "start": 70, "end": 30, "reason": "Condition/c38-lbp"},
+        {"id": "Encounter/c38-v2", "days": 30, "reason": "Condition/c38-lbp"},
+        {"id": "DocumentReference/c38-n2", "days": 30, "encounter": "Encounter/c38-v2", "text": "Back pain for over 2 months despite physical therapy and naproxen."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c38-lbp", "Encounter/c38-v1", "DocumentReference/c38-n2"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c38-pt", "MedicationRequest/c38-nap", "DocumentReference/c38-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c38-v2"]},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c39",
+      "summary": "Trap: long-standing incontinence that is not new; screen negative.",
+      "records": [
+        {"id": "Condition/c39-inc", "code": "urinary_incontinence", "onset": 1700},
+        {"id": "Condition/c39-lbp", "code": "low_back_pain", "onset": 50},
+        {"id": "Encounter/c39-v1", "days": 50, "reason": "Condition/c39-lbp"},
+        {"id": "MedicationRequest/c39-ibu", "code": "ibuprofen", "days": 50, "reason": "Condition/c39-lbp"},
+        {"id": "Encounter/c39-v2", "days": 3, "reason": "Condition/c39-lbp"},
+        {"id": "DocumentReference/c39-n2", "days": 3, "encounter": "Encounter/c39-v2", "text": "Long-standing stress incontinence, unchanged for years. Denies new bowel or bladder problems, saddle numbness, fever or weight loss. No history of cancer or osteoporosis. Strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c39-lbp", "Encounter/c39-v1"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c39-ibu"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c39-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c39-n2"]}
+      }
+    },
+    {
+      "id": "c40",
+      "summary": "Trap: a fever 200 days ago, long before the back pain began.",
+      "records": [
+        {"id": "Encounter/c40-v0", "days": 200, "reason_code": "fever"},
+        {"id": "Observation/c40-temp", "code": "body_temp", "days": 200, "value": 39.1, "encounter": "Encounter/c40-v0"},
+        {"id": "DocumentReference/c40-n0", "days": 200, "encounter": "Encounter/c40-v0", "text": "Flu-like illness with fever."},
+        {"id": "Condition/c40-lbp", "code": "low_back_pain", "onset": 60},
+        {"id": "Encounter/c40-v1", "days": 60, "reason": "Condition/c40-lbp"},
+        {"id": "Procedure/c40-pt", "code": "physical_therapy", "start": 55, "end": 10, "reason": "Condition/c40-lbp"},
+        {"id": "Encounter/c40-v2", "days": 10, "reason": "Condition/c40-lbp"},
+        {"id": "DocumentReference/c40-n2", "days": 10, "encounter": "Encounter/c40-v2", "text": "Back pain for 7 weeks; physical therapy not helping. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c40-lbp", "Encounter/c40-v1", "DocumentReference/c40-n2"]},
+        "conservative_care": {"status": "met", "citations": ["Procedure/c40-pt", "DocumentReference/c40-n2"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c40-v2"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c40-n2"]}
+      }
+    },
+    {
+      "id": "c41",
+      "summary": "The patient is unsure when the pain began.",
+      "records": [
+        {"id": "Condition/c41-lbp", "code": "low_back_pain", "recorded": 3},
+        {"id": "Encounter/c41-v1", "days": 3, "reason": "Condition/c41-lbp"},
+        {"id": "DocumentReference/c41-n1", "days": 3, "encounter": "Encounter/c41-v1", "text": "Low back pain; patient is unsure when it began. Red flag screen negative: no new bowel or bladder problems, saddle numbness, fever or weight loss; no history of cancer or osteoporosis; strength 5/5 in both legs."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "insufficient", "citations": []},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c41-v1"]},
+        "red_flag": {"status": "not_met", "citations": ["DocumentReference/c41-n1"]}
+      }
+    },
+    {
+      "id": "c42",
+      "summary": "Only one video visit: no dates, no treatment, no screen.",
+      "records": [
+        {"id": "Condition/c42-lbp", "code": "low_back_pain", "recorded": 15},
+        {"id": "Encounter/c42-v1", "days": 15, "virtual": true, "reason": "Condition/c42-lbp"},
+        {"id": "DocumentReference/c42-n1", "days": 15, "encounter": "Encounter/c42-v1", "text": "Video visit for low back pain."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "insufficient", "citations": []},
+        "conservative_care": {"status": "insufficient", "citations": []},
+        "recent_evaluation": {"status": "not_met", "citations": ["Encounter/c42-v1"]},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c43",
+      "summary": "Diagnosis and medicine on file but no visit at all.",
+      "records": [
+        {"id": "Condition/c43-lbp", "code": "low_back_pain", "onset": 70},
+        {"id": "MedicationRequest/c43-ibu", "code": "ibuprofen", "days": 60, "reason": "Condition/c43-lbp"}
+      ],
+      "expected": {
+        "pain_duration": {"status": "met", "citations": ["Condition/c43-lbp"]},
+        "conservative_care": {"status": "met", "citations": ["MedicationRequest/c43-ibu"]},
+        "recent_evaluation": {"status": "insufficient", "citations": []},
+        "red_flag": {"status": "insufficient", "citations": []}
+      }
+    },
+    {
+      "id": "c44",
+      "summary": "Saddle numbness described only in the note, without the medical term.",
+      "records": [
+        {"id": "Condition/c44-lbp", "code": "low_back_pain", "onset": 30},
+        {"id": "Encounter/c44-v1", "days": 30, "reason": "Condition/c44-lbp"},
+        {"id": "MedicationRequest/c44-ibu", "code": "ibuprofen", "days": 30, "reason": "Condition/c44-lbp"},
+        {"id": "Encounter/c44-v2", "days": 2, "reason": "Condition/c44-lbp"},
+        {"id": "DocumentReference/c44-n2", "days": 2, "encounter": "Encounter/c44-v2", "text": "New numbness in the groin and buttocks and trouble starting to urinate since yesterday."}
+      ],
+      "expected": {
+        "pain_duration": {"status": "not_met", "citations": ["Condition/c44-lbp"]},
+        "conservative_care": {"status": "not_met", "citations": ["MedicationRequest/c44-ibu"]},
+        "recent_evaluation": {"status": "met", "citations": ["Encounter/c44-v2", "Encounter/c44-v1"]},
+        "red_flag": {"status": "met", "citations": ["DocumentReference/c44-n2"]}
+      }
+    }
+  ]
+}

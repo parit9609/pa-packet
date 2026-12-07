@@ -1,8 +1,48 @@
 {
-  "service": "Lumbar spine MRI",
-  "note": "Made-up sample for development. Not a real payer policy.",
+  "service": "MRI lumbar spine without contrast (CPT 72148)",
+  "note": "Composite of the public guidelines in sources, simplified for development. Not any payer's actual policy. All dates are counted back from the MRI request date.",
+  "sources": [
+    {"name": "eviCore Spine Imaging Guidelines V1.0.2023 for Cigna, sections SP-1 and SP-5.1", "url": "https://www.evicore.com/sites/default/files/clinical-guidelines/2023-06/Cigna-Spine-Imaging-Guideline-v102023-eff04012023_pub04242023.pdf"},
+    {"name": "Washington State L&I, Imaging Guidelines: Lumbar Spine MRI (2010)", "url": "https://www.lni.wa.gov/patient-care/treating-patients/treatment-guidelines-and-resources/_docs/LBchecklist.pdf"},
+    {"name": "Anthem CG-RAD-29 X-rays for Low Back Pain (reviewed 2026-08-13)", "url": "https://anthem.com/medpolicies/abc/active/gl_pw_f007822.html"}
+  ],
+  "approve_if": "recent_evaluation is met AND (red_flag is met OR (pain_duration is met AND conservative_care is met))",
   "criteria": [
-    {"id": "pain_duration", "question": "Has low back pain lasted at least 6 weeks?"},
-    {"id": "conservative_care", "question": "Has the patient tried physical therapy or medicine first?"}
+    {
+      "id": "pain_duration",
+      "question": "Has the current episode of low back pain (with or without sciatica) lasted at least 6 weeks?",
+      "met": "Records show the current episode began 42 or more days before the request: an onset date, a clinician's stated duration, or a visit, diagnosis or treatment for it at least 42 days before.",
+      "not_met": "An onset date or stated duration puts the start of the current episode under 42 days before the request.",
+      "insufficient": "Nothing dates the start of the current episode. A diagnosis recorded under 42 days ago with no onset says nothing about when the pain began."
+    },
+    {
+      "id": "conservative_care",
+      "question": "Has the patient had at least 6 weeks of provider-directed treatment for the current episode, recently?",
+      "counts": "Physical therapy, NSAIDs or other pain medicine, muscle relaxants, a home exercise program. Treatment for another problem or an earlier episode does not count.",
+      "met": "Treatment for the current episode started 42 or more days before the request and was still going within the 90 days before it.",
+      "not_met": "Treatment for the current episode is documented but started under 42 days before the request, ended more than 90 days before it, was stopped early, or the records say it was not done.",
+      "insufficient": "No treatment for the current episode is documented."
+    },
+    {
+      "id": "recent_evaluation",
+      "question": "Was the patient seen in person for this back pain within 60 days of the request?",
+      "met": "An in-person visit for the back pain 0 to 60 days before the request. Phone and video visits do not count.",
+      "not_met": "Visits for the back pain are documented, but none was in person within 60 days.",
+      "insufficient": "No visit for the back pain is documented."
+    },
+    {
+      "id": "red_flag",
+      "question": "Is a red flag documented that allows imaging without waiting for 6 weeks of treatment?",
+      "red_flags": [
+        "Cauda equina signs: new bowel or bladder incontinence, urinary retention, saddle numbness",
+        "Severe or progressive weakness: new foot drop, muscle strength 3/5 or less",
+        "Personal history of cancer",
+        "Fever or suspected spinal infection during the current episode",
+        "Suspected fracture: osteoporosis, or back pain after a fall or other trauma"
+      ],
+      "met": "Any red flag is documented. Cancer and osteoporosis count from past history; the others must be in the current episode.",
+      "not_met": "A clinician documented a negative red-flag screen in the current episode and nothing in the records shows a red flag.",
+      "insufficient": "No red flag found and no red-flag screen documented in the current episode."
+    }
   ]
 }

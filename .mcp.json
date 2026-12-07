@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pa-packet": {
+      "command": ".venv/Scripts/python.exe",
+      "args": ["-m", "pa_packet.mcp_server"]
+    }
+  }
+}

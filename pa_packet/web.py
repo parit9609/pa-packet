@@ -1,12 +1,13 @@
 """The PA-Packet app: landing page, sign-in, patients and their charts, prior-authorization requests, Claude's
-draft packets, human review, coverage policies, test cases and evaluation runs, user admin and an append-only
-audit log. Review state is rebuilt from the audit log, so nothing changes without a record. Only this app writes
+draft packets, human review, coverage policies, test cases and evaluation runs, user admin with two-step sign-in,
+daily backups, patients copied from a hospital test system, and an append-only audit log. Review state is rebuilt from the audit log, so nothing changes without a record. Only this app writes
 records; Claude's tools stay read-only.
 
     .venv/Scripts/python -m pa_packet.web adduser alice    # create an admin account or reset its password
     .venv/Scripts/python -m pa_packet.web                  # serves http://127.0.0.1:8000
 """
 import argparse
+import base64
 import getpass
 import hashlib
 import hmac
@@ -14,6 +15,7 @@ import json
 import re
 import secrets
 import sqlite3
+import struct
 import sys
 import threading
 import time
@@ -27,13 +29,14 @@ from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from pa_packet import agent, evaluation, mcp_server, policies, records
+from pa_packet import agent, backup, evaluation, mcp_server, policies, records, sandbox
 from pa_packet.fhir_tools import SEARCHABLE, day, entered_in_error, main_date, name, note_text, summarize
 from pa_packet.packet import decide
 from pa_packet.synthea import problems_with_base
@@ -52,9 +55,9 @@ ROLES = ("admin", "staff", "reviewer", "viewer")
 CAN = {"edit_chart": {"admin", "staff"}, "draft": {"admin", "staff", "reviewer"},
        "review": {"admin", "reviewer"},  # also labels test cases
        "edit_policy": {"admin", "reviewer"}, "approve_policy": {"admin"}, "run_eval": {"admin", "reviewer"},
-       "manage_users": {"admin"}}
+       "manage_users": {"admin"}, "backup": {"admin"}}
 CHART_CHANGES = ("add_record", "edit_record", "remove_record")
-CHART_ACTIONS = CHART_CHANGES + ("create_patient", "load_sample_patient", "create_request")
+CHART_ACTIONS = CHART_CHANGES + ("create_patient", "load_sample_patient", "import_test_patient", "create_request")
 # Test-case patients are locked: changing their charts would make the evaluation meaningless.
 FILE_TEST_PATIENTS = {m["patient"] for m in json.loads(MANIFEST.read_text())} if MANIFEST.exists() else set()
 LEGACY_POLICY = {"cpt": "72148", "version": 1}  # drafts from before policies had versions: all lumbar MRI, version 1
@@ -88,9 +91,11 @@ def init_db():
         if "role" not in cols:  # accounts from before roles were made on the command line, so they are admins
             con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'")
             con.execute("UPDATE users SET role = 'admin'")
-        for col in ("must_change", "disabled"):
-            if col not in cols:
-                con.execute(f"ALTER TABLE users ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+        for col, kind in (("must_change", "INTEGER NOT NULL DEFAULT 0"), ("disabled", "INTEGER NOT NULL DEFAULT 0"),
+                          ("totp_secret", "TEXT"), ("totp_pending", "TEXT"), ("totp_last", "INTEGER NOT NULL DEFAULT 0"),
+                          ("totp_required", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in cols:  # two-step sign-in: the app's secret, one being set up, the last code used, required
+                con.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
 
 
 def now():
@@ -114,7 +119,8 @@ def session_user(request):
     token = request.cookies.get(COOKIE)
     if not token:
         return None
-    rows = query("SELECT u.username, u.role, u.must_change FROM sessions s JOIN users u ON u.username = s.username "
+    rows = query("SELECT u.username, u.role, u.must_change, u.totp_secret IS NOT NULL AS two_step, "
+                 "u.totp_required AS two_step_required FROM sessions s JOIN users u ON u.username = s.username "
                  "WHERE s.token_hash = ? AND s.expires > ? AND u.disabled = 0", (token_hash(token), time.time()))
     return rows[0] if rows else None
 
@@ -126,6 +132,35 @@ def set_password(username, password, must_change, keep_token=None):
           (salt, password_hash(password, salt), int(must_change), username))
     query("DELETE FROM sessions WHERE username = ? AND token_hash != ?",
           (username, token_hash(keep_token) if keep_token else ""))
+
+
+def password_ok(username, password):
+    row = query("SELECT salt, hash FROM users WHERE username = ?", (username,))[0]
+    return hmac.compare_digest(password_hash(str(password or ""), row["salt"]), row["hash"])
+
+
+def too_many_failures(username):
+    since = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
+    return query("SELECT COUNT(*) AS n FROM audit WHERE action = 'login_failed' AND username = ? AND at > ?",
+                 (username, since))[0]["n"] >= 5
+
+
+def totp(secret, step):
+    """The 6-digit code of a 30-second time step, as authenticator apps make it (RFC 6238)."""
+    mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), "sha1").digest()
+    offset = mac[-1] & 15
+    return f"{(int.from_bytes(mac[offset:offset + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def totp_step(secret, code, last_step):
+    """The time step a code belongs to, or None. 30 seconds either side of now count, for clock drift; a code that
+    was used once (its step is not after last_step) does not work again."""
+    code = re.sub(r"\s", "", str(code or ""))
+    if not re.fullmatch(r"[0-9]{6}", code):
+        return None
+    now_step = int(time.time()) // 30
+    return next((s for s in (now_step - 1, now_step, now_step + 1)
+                 if s > last_step and hmac.compare_digest(totp(secret, s), code)), None)
 
 
 def active_admins():
@@ -175,6 +210,7 @@ def patient_view(p, locked=None):
     locked = ref in (locked_patients() if locked is None else locked)
     n = (p.get("name") or [{}])[0]
     kind = ("test case" if locked else "sample" if records.has_tag(p, records.SAMPLE)
+            else "test system" if records.has_tag(p, sandbox.TAG)
             else "created in app" if records.has_tag(p, records.TAG) else "other")
     return {"id": p["id"], "ref": ref, "name": " ".join(n.get("given", [])[:1] + [n.get("family", "")]).strip(),
             "gender": p.get("gender"), "birth_date": p.get("birthDate"), "kind": kind, "locked": locked}
@@ -365,6 +401,9 @@ class Guard(BaseHTTPMiddleware):
                     return error("sign in first", 401)
                 if user["must_change"] and path not in ("/api/me", "/api/account/password", "/api/logout"):
                     return error("Choose a new password first.", 403)
+                if user["two_step_required"] and not user["two_step"] and not (
+                        path in ("/api/me", "/api/logout") or path.startswith("/api/account/")):
+                    return error("Set up two-step sign-in first (My account).", 403)
         response = await call_next(request)
         response.headers.update({
             "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -386,11 +425,10 @@ def page(name):
 
 def login(request, body):
     username, password = str(body.get("username", "")).strip().lower()[:64], str(body.get("password", ""))
-    since = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
-    if query("SELECT COUNT(*) AS n FROM audit WHERE action = 'login_failed' AND username = ? AND at > ?",
-             (username, since))[0]["n"] >= 5:
+    if too_many_failures(username):
         return error("Too many failed attempts. Wait 15 minutes and try again.", 429)
-    rows = query("SELECT salt, hash, role, must_change, disabled FROM users WHERE username = ?", (username,))
+    rows = query("SELECT salt, hash, role, must_change, disabled, totp_secret, totp_last FROM users WHERE username = ?",
+                 (username,))
     salt, stored = (rows[0]["salt"], rows[0]["hash"]) if rows else (b"\0" * 16, b"")
     if not (hmac.compare_digest(password_hash(password, salt), stored) and rows):  # hash anyway: same timing
         log(username, "login_failed")
@@ -398,6 +436,15 @@ def login(request, body):
     if rows[0]["disabled"]:
         log(username, "login_failed", reason="account disabled")
         return error("This account is disabled. Ask an admin.", 403)
+    if rows[0]["totp_secret"]:
+        if not str(body.get("code") or "").strip():
+            return JSONResponse({"error": "Enter the 6-digit code from your authenticator app.", "need_code": True}, 401)
+        step = totp_step(rows[0]["totp_secret"], body["code"], rows[0]["totp_last"])
+        # RETURNING: of two sign-ins racing with the same code, only one moves totp_last forward
+        if step is None or not query("UPDATE users SET totp_last = ? WHERE username = ? AND totp_last < ? RETURNING 1",
+                                     (step, username, step)):
+            log(username, "login_failed", reason="wrong two-step code")
+            return JSONResponse({"error": "Wrong or used code. Enter the newest code from your app.", "need_code": True}, 401)
     token = secrets.token_urlsafe(32)
     query("DELETE FROM sessions WHERE expires < ?", (time.time(),))
     query("INSERT INTO sessions VALUES (?, ?, ?)", (token_hash(token), username, time.time() + SESSION_SECONDS))
@@ -418,14 +465,14 @@ def logout(request, body):
 def me(request):
     u = request.state.user
     return {"username": u["username"], "role": u["role"], "must_change": bool(u["must_change"]),
+            "two_step": bool(u["two_step"]), "two_step_required": bool(u["two_step_required"]),
             "can": sorted(p for p, roles in CAN.items() if u["role"] in roles)}
 
 
 def change_password(request, body):
     username = request.state.user["username"]
     current, new = str(body.get("current", "")), str(body.get("new", ""))
-    row = query("SELECT salt, hash FROM users WHERE username = ?", (username,))[0]
-    if not hmac.compare_digest(password_hash(current, row["salt"]), row["hash"]):
+    if not password_ok(username, current):
         return error("Your current password is wrong.", 400)
     if len(new) < 10 or new == current:
         return error("The new password needs 10 or more characters and must differ from the current one.", 400)
@@ -434,8 +481,56 @@ def change_password(request, body):
     return {"ok": True}
 
 
+def start_two_step(request, body):
+    """A new secret for the person's authenticator app. It is used only after confirm_two_step."""
+    username = request.state.user["username"]
+    if too_many_failures(username):
+        return error("Too many failed attempts. Wait 15 minutes and try again.", 429)
+    if not password_ok(username, body.get("password")):
+        log(username, "login_failed", reason="wrong password at two-step setup")
+        return error("Your password is wrong.", 400)
+    secret = base64.b32encode(secrets.token_bytes(20)).decode()
+    query("UPDATE users SET totp_pending = ? WHERE username = ?", (secret, username))
+    uri = "otpauth://totp/" + urllib.parse.quote(f"PA-Packet:{username}") + "?" + urllib.parse.urlencode(
+        {"secret": secret, "issuer": "PA-Packet"})
+    return {"secret": secret, "uri": uri}
+
+
+def confirm_two_step(request, body):
+    username = request.state.user["username"]
+    pending = query("SELECT totp_pending FROM users WHERE username = ?", (username,))[0]["totp_pending"]
+    if not pending:
+        return error("No setup is waiting. Start again.", 409)
+    step = totp_step(pending, body.get("code"), 0)
+    if step is None:
+        return error("That code does not match. Check the key was typed exactly and the phone's clock is right.", 400)
+    query("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last = ? WHERE username = ?",
+          (step, username))
+    query("DELETE FROM sessions WHERE username = ? AND token_hash != ?", (username, token_hash(request.cookies.get(COOKIE, ""))))
+    log(username, "two_step_on")
+    return {"ok": True}
+
+
+def stop_two_step(request, body):
+    username = request.state.user["username"]
+    if request.state.user["two_step_required"]:
+        return error("An admin requires two-step sign-in for your account.", 403)
+    if too_many_failures(username):
+        return error("Too many failed attempts. Wait 15 minutes and try again.", 429)
+    row = query("SELECT totp_secret, totp_last FROM users WHERE username = ?", (username,))[0]
+    if not row["totp_secret"]:
+        return error("Two-step sign-in is already off.", 409)
+    if not password_ok(username, body.get("password")) or totp_step(row["totp_secret"], body.get("code"), row["totp_last"]) is None:
+        log(username, "login_failed", reason="wrong password or code when turning two-step off")
+        return error("The password or the code is wrong.", 400)
+    query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE username = ?", (username,))
+    log(username, "two_step_off")
+    return {"ok": True}
+
+
 def list_users(request):
-    return {"users": query("SELECT username, role, must_change, disabled FROM users ORDER BY username")}
+    return {"users": query("SELECT username, role, must_change, disabled, totp_secret IS NOT NULL AS two_step, "
+                           "totp_required AS two_step_required FROM users ORDER BY username")}
 
 
 def add_user(request, body):
@@ -483,6 +578,15 @@ def update_user(request, body):
         set_password(username, temp, True)
         log(admin, "password_reset", user=username)
         return {"temp_password": temp}
+    elif action in ("require_two_step", "allow_without_two_step"):
+        query("UPDATE users SET totp_required = ? WHERE username = ?", (int(action == "require_two_step"), username))
+        log(admin, "two_step_required" if action == "require_two_step" else "two_step_not_required", user=username)
+    elif action == "reset_two_step":  # a lost phone: the person sets up the app again at their next sign-in
+        if username == admin:
+            return error("Turn your own two-step sign-in off on My account.", 400)
+        query("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE username = ?", (username,))
+        query("DELETE FROM sessions WHERE username = ?", (username,))
+        log(admin, "two_step_reset", user=username)
     else:
         return error("unknown action", 400)
     return {"ok": True}
@@ -536,6 +640,38 @@ def load_sample_patient(request, body):
         fhir_send("POST", "", bundle)
     log(request.state.user["username"], "load_sample_patient", patient=f"Patient/{p['id']}", source=f.name)
     return patient_view(p)
+
+
+def search_test_system(request):
+    q = request.query_params.get("q", "").strip()
+    if not re.fullmatch(r"[A-Za-z][A-Za-z '-]{1,39}", q):
+        return error("Type at least 2 letters of a name.", 400)
+    try:
+        return {"patients": sandbox.search(q), "source": sandbox.NAME}
+    except sandbox.SandboxError as err:
+        return error(str(err), 502)
+
+
+TEST_SYSTEM_LOCK = threading.Lock()
+
+
+def import_test_patient(request, body):
+    source_id = str(body.get("id", ""))
+    if not re.fullmatch(r"[A-Za-z0-9\-.]{1,64}", source_id):
+        return error("Choose a patient.", 400)
+    with TEST_SYSTEM_LOCK:  # two clicks must not copy the same patient twice
+        if found := fhir_search("Patient?" + urllib.parse.urlencode({"identifier": f"{sandbox.SOURCE}|{source_id}"})):
+            return error(f"This patient was copied before: {patient_view(found[0])['name']}.", 409)
+        try:
+            patient, found = sandbox.fetch(source_id)
+        except sandbox.SandboxError as err:
+            return error(str(err), 502)
+        local = sandbox.convert(patient, found)
+        fhir_send("POST", "", {"resourceType": "Bundle", "type": "transaction", "entry": [
+            {"resource": r, "request": {"method": "PUT", "url": f"{r['resourceType']}/{r['id']}"}} for r in local]})
+    log(request.state.user["username"], "import_test_patient", patient=f"Patient/{local[0]['id']}",
+        source=f"{sandbox.NAME} Patient/{source_id}", records=len(local) - 1)
+    return patient_view(local[0])
 
 
 def get_patient(request):
@@ -998,6 +1134,35 @@ def policy_from_text(request, body):
     return {"policy": draft, "quotes": quotes}
 
 
+# ---------- backups ----------
+
+def auto_backup(stop):
+    """While the app runs: a backup whenever the newest is a day old, checked every hour."""
+    while not stop.is_set():
+        if (age := backup.age()) is None or age > backup.DAY:
+            try:
+                b = backup.make(DB, "automatic")
+                log(None, "backup_made", file=b["file"], records=b["total_records"], by="automatic")
+            except Exception as err:  # noqa: BLE001  a failed backup must not stop the app; admins see it logged
+                log(None, "backup_failed", error=str(err)[:300])
+        stop.wait(3600)
+
+
+def list_backups(request):
+    failed = query("SELECT at, detail FROM audit WHERE action = 'backup_failed' ORDER BY id DESC LIMIT 1")
+    return {"backups": backup.backups(), "folder": str(backup.DIR), "keep": backup.KEEP,
+            "last_failure": failed[0] | {"error": json.loads(failed[0]["detail"])["error"]} if failed else None}
+
+
+def make_backup(request, body):
+    try:
+        b = backup.make(DB, request.state.user["username"])
+    except backup.BackupError as err:
+        return error(str(err), 409)
+    log(request.state.user["username"], "backup_made", file=b["file"], records=b["total_records"])
+    return b
+
+
 def audit_log(request):
     rows = query("SELECT * FROM audit ORDER BY id DESC LIMIT 1000")
     return {"events": [e | {"detail": json.loads(e["detail"])} for e in rows]}
@@ -1011,10 +1176,41 @@ async def policy_error(request, exc):
     return error(str(exc), 409 if isinstance(exc, policies.PolicyConflict) else 400)
 
 
+ERROR_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · PA-Packet</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main class="login-page"><div class="card login-card">
+<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
+<h1>{title}</h1><p>{text}</p><p><a class="btn primary" href="/app">Go to the app</a></p>
+</div></main></body></html>"""
+
+
+def error_page(request, status, title, text):
+    """JSON for the API, a page for a browser. Only fixed text: nothing from the request is shown."""
+    if request.url.path.startswith("/api/"):
+        return error(text, status)
+    return HTMLResponse(ERROR_PAGE.format(title=title, text=text), status)
+
+
+async def http_error(request, exc):
+    if exc.status_code == 404:
+        return error_page(request, 404, "Page not found", "There is no page at this address. Check the link.")
+    return error_page(request, exc.status_code, "Request not allowed", "The server cannot answer this request.")
+
+
+async def server_error(request, exc):
+    return error_page(request, 500, "Something went wrong",
+                      "The server hit an error it did not expect and wrote the details to its log. Try again; "
+                      "if it happens again, tell an admin.")
+
+
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    stop = threading.Event()
+    threading.Thread(target=auto_backup, args=(stop,), daemon=True, name="auto-backup").start()
     yield
+    stop.set()
 
 
 app = Starlette(
@@ -1023,11 +1219,16 @@ app = Starlette(
         Mount("/static", StaticFiles(directory=WEB / "static")),
         api("/api/login", login, method="POST"), api("/api/logout", logout, method="POST"), api("/api/me", me),
         api("/api/account/password", change_password, method="POST"),
+        api("/api/account/two-step", start_two_step, method="POST"),
+        api("/api/account/two-step/confirm", confirm_two_step, method="POST"),
+        api("/api/account/two-step/off", stop_two_step, method="POST"),
         api("/api/users", list_users, "manage_users"), api("/api/users", add_user, "manage_users", "POST"),
         api("/api/users/{username}", update_user, "manage_users", "POST"),
         api("/api/options", options),
         api("/api/patients", list_patients), api("/api/patients", create_patient, "edit_chart", "POST"),
         api("/api/patients/sample", load_sample_patient, "edit_chart", "POST"),
+        api("/api/test-system/patients", search_test_system, "edit_chart"),
+        api("/api/test-system/import", import_test_patient, "edit_chart", "POST"),
         api("/api/patients/{pid}", get_patient),
         api("/api/patients/{pid}/records", add_record, "edit_chart", "POST"),
         api("/api/patients/{pid}/records/{rtype}/{rid}", edit_record, "edit_chart", "POST"),
@@ -1046,9 +1247,11 @@ app = Starlette(
         api("/api/policies/{cpt}/{version:int}/discard", discard_policy, "edit_policy", "POST"),
         api("/api/eval", eval_runs), api("/api/eval/start", start_eval, "run_eval", "POST"),
         api("/api/eval/stop", stop_eval, "run_eval", "POST"), api("/api/audit", audit_log),
+        api("/api/backups", list_backups, "backup"), api("/api/backups", make_backup, "backup", "POST"),
     ],
     middleware=[Middleware(Guard)],
-    exception_handlers={mcp_server.ToolError: tool_error, policies.PolicyError: policy_error},
+    exception_handlers={mcp_server.ToolError: tool_error, policies.PolicyError: policy_error,
+                        HTTPException: http_error, Exception: server_error},
     lifespan=lifespan,
 )
 
@@ -1057,7 +1260,8 @@ def main():
     ap = argparse.ArgumentParser(description="PA-Packet app")
     ap.add_argument("--port", type=int, default=8000)
     sub = ap.add_subparsers(dest="command")
-    add = sub.add_parser("adduser", help="create an account or reset its password (also re-enables it)")
+    add = sub.add_parser("adduser", help="create an account or reset its password (also re-enables it and turns "
+                                         "two-step sign-in off, for a lost phone)")
     add.add_argument("username")
     add.add_argument("--role", choices=ROLES, default="admin")
     args = ap.parse_args()
@@ -1076,7 +1280,8 @@ def main():
             sys.exit("password must be at least 10 characters")
         salt = secrets.token_bytes(16)
         query("INSERT INTO users (username, salt, hash, role) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO UPDATE SET "
-              "salt = excluded.salt, hash = excluded.hash, role = excluded.role, must_change = 0, disabled = 0",
+              "salt = excluded.salt, hash = excluded.hash, role = excluded.role, must_change = 0, disabled = 0, "
+              "totp_secret = NULL, totp_pending = NULL",
               (username, salt, password_hash(password, salt), args.role))
         query("DELETE FROM sessions WHERE username = ?", (username,))  # a reset signs the account out everywhere
         log(username, "account_saved", role=args.role)

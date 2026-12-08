@@ -29,6 +29,10 @@ const ACTION = {
   policy_from_text: "Asked Claude to draft rules from policy text", label_test_case: "Labelled a test case",
   remove_test_case: "Removed a test case", eval_started: "Started an evaluation run", eval_stopped: "Stopped an evaluation run",
   eval_finished: "Evaluation run finished",
+  two_step_on: "Turned on two-step sign-in", two_step_off: "Turned off two-step sign-in",
+  two_step_required: "Required two-step sign-in", two_step_not_required: "Stopped requiring two-step sign-in",
+  two_step_reset: "Reset two-step sign-in", backup_made: "Made a backup", backup_failed: "Backup failed",
+  backup_restored: "Restored a backup", import_test_patient: "Copied a patient from a hospital test system",
 };
 const RECORD_TYPES = ["Condition", "Encounter", "MedicationRequest", "Procedure", "Observation", "DocumentReference",
   "ServiceRequest", "FamilyMemberHistory"];
@@ -50,6 +54,8 @@ const chip = (value, text) => h("span", { class: `chip ${value || "none"}` }, te
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
 const pct = (x) => (x == null ? "–" : `${Math.round(x * 1000) / 10}%`);
 const can = (perm) => !!ME && ME.can.includes(perm);
+// a new password, or two-step sign-in an admin requires, comes before anything else
+const gated = () => ME.must_change || (ME.two_step_required && !ME.two_step);
 // replaceChildren neither flattens arrays nor skips nulls
 const show = (...nodes) => view.replaceChildren(...nodes.flat(Infinity).filter((n) => n != null && n !== false));
 const facts = (pairs) => h("dl", { class: "facts" }, pairs.filter(([, v]) => v != null && v !== "")
@@ -59,9 +65,14 @@ const head = (title, sub, ...actions) => h("div", { class: "page-head" },
   actions.length ? h("div", { class: "toolbar" }, actions) : null);
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Cannot reach the PA-Packet server. Check that it is running, then try again.");
+  }
   if (res.status === 401) {
     location.href = "/login";
     throw new Error("Signed out.");
@@ -88,7 +99,12 @@ function describe(e) {
     case "create_patient": case "load_sample_patient": return d.patient + (d.source ? ` from ${d.source}` : "");
     case "user_added": return `${d.user} as ${LABEL[d.role]}`;
     case "role_changed": return `${d.user}: ${LABEL[d.from]} → ${LABEL[d.to]}`;
-    case "user_disabled": case "user_enabled": case "password_reset": return d.user;
+    case "user_disabled": case "user_enabled": case "password_reset":
+    case "two_step_required": case "two_step_not_required": case "two_step_reset": return d.user;
+    case "backup_made": return `${d.file} · ${d.records} records${d.by === "automatic" ? " · automatic" : ""}`;
+    case "backup_failed": return d.error;
+    case "backup_restored": return `${d.file} · ${d.records} records · what was there before is in ${d.safety}`;
+    case "import_test_patient": return `${d.patient} from ${d.source} · ${d.records} records`;
     case "login_failed": return d.reason || "";
     case "save_policy_draft": case "approve_policy": case "discard_policy":
       return `${d.service} · version ${d.version}` + (d.self_approved ? " · the approver also wrote this version" : "");
@@ -149,6 +165,7 @@ function formDialog({ title, intro, fields, values = {}, submit = "Save", busy, 
   dlg.addEventListener("close", () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
+  inputs[fields[0]?.name]?.focus();  // not a link in the intro
   return dlg;
 }
 
@@ -515,7 +532,8 @@ async function showPatients() {
   view.replaceChildren(
     head("Patients", "Open a patient to see the chart, add records and create a prior-authorization request.",
       can("edit_chart") ? h("button", { class: "btn primary", type: "button", onclick: newPatient }, "New patient") : null,
-      can("edit_chart") ? h("button", { class: "btn", type: "button", onclick: sample }, "Add a sample patient") : null),
+      can("edit_chart") ? h("button", { class: "btn", type: "button", onclick: sample }, "Add a sample patient") : null,
+      can("edit_chart") ? h("button", { class: "btn", type: "button", onclick: testSystemDialog }, "Copy from a hospital test system") : null),
     h("form", { class: "toolbar", onsubmit: load }, search, h("button", { class: "btn small", type: "submit" }, "Search")),
     h("div", { class: "card table-card" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Name", "Sex", "Born", "Kind"].map((t) => h("th", { scope: "col" }, t)))), tbody)));
@@ -1018,6 +1036,85 @@ async function showAudit() {
         h("td", { class: "small" }, describe(e))))))));
 }
 
+// Search a hospital record system's public test server and copy one of its made-up patients.
+function testSystemDialog() {
+  const q = h("input", { id: "ts-q", type: "search", autocomplete: "off", spellcheck: "false" });
+  const err = h("div", { class: "alert error", role: "alert", hidden: true });
+  const results = h("div", { class: "spaced", "aria-live": "polite" });
+  const find = h("button", { class: "btn primary", type: "submit" }, "Search");
+  const buttons = () => results.querySelectorAll("button");
+  const copy = async (p, button) => {
+    for (const b of buttons()) b.disabled = true;
+    err.hidden = true;
+    button.replaceChildren(h("span", { class: "spinner" }), " Copying… (up to two minutes)");
+    try {
+      const local = await api("/api/test-system/import", { id: p.id });
+      dlg.close();
+      location.hash = `#/patient/${local.id}`;
+    } catch (x) {
+      err.textContent = x.message; err.hidden = false;
+      for (const b of buttons()) b.disabled = false;
+      button.textContent = "Copy";
+    }
+  };
+  const search = async (e) => {
+    e.preventDefault();
+    err.hidden = true; find.disabled = true;
+    results.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Searching the test server…"));
+    try {
+      const { patients } = await api(`/api/test-system/patients?q=${encodeURIComponent(q.value.trim())}`);
+      results.replaceChildren(patients.length ? h("table", {}, h("tbody", {}, patients.map((p) => h("tr", {},
+        h("td", {}, p.name || p.id, h("div", { class: "muted small" }, [p.gender, p.birth_date && `born ${p.birth_date}`, `ID ${p.id}`].filter(Boolean).join(" · "))),
+        h("td", {}, h("button", { class: "btn small", type: "button", onclick: (ev) => copy(p, ev.currentTarget) }, "Copy"))))))
+        : h("p", { class: "muted" }, "No test patients match."));
+    } catch (x) { results.replaceChildren(); err.textContent = x.message; err.hidden = false; }
+    find.disabled = false;
+  };
+  const dlg = h("dialog", { class: "dialog", "aria-labelledby": "ts-title" }, h("form", { onsubmit: search },
+    h("h2", { id: "ts-title" }, "Copy a patient from a hospital test system"),
+    h("p", { class: "muted small" }, "Searches Oracle Health's public test server, which holds made-up test patients only, " +
+      "and copies one into this app with their conditions, visits, procedures, medicines, observations and plain-text notes. " +
+      "Like a sample patient's, the copied records cannot be edited, only marked as entered in error. The name you type is " +
+      "sent to that server, so never type a real person's name."),
+    h("div", { class: "field" }, h("label", { for: "ts-q" }, "Name"), q, h("div", { class: "muted small" }, "For example: smart, peters")),
+    err, h("div", { class: "toolbar" }, find, h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Close")),
+    results));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// ---------- backups ----------
+
+async function showBackups() {
+  const d = await api("/api/backups");
+  document.title = "Backups · PA-Packet";
+  const newest = d.backups[0];
+  const failed = d.last_failure && (!newest || d.last_failure.at > newest.created);
+  const size = (n) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+  const now = h("button", { class: "btn primary", type: "button", onclick: async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.replaceChildren(h("span", { class: "spinner" }), " Backing up… (about a minute)");
+    try { await api("/api/backups", {}); } catch (x) { alert(x.message); }
+    await showBackups();
+  } }, "Back up now");
+  show(head("Backups", "Everything the app keeps, in one file: patient records, accounts and the audit log, policies, " +
+      `test cases, Claude's drafts and evaluation runs. The app makes one a day while it runs; the newest ${d.keep} are kept.`, now),
+    failed ? h("div", { class: "alert error", role: "alert" }, `The last automatic backup failed (${when(d.last_failure.at)}): ${d.last_failure.error}. ` +
+      "It is tried again every hour.") : null,
+    !newest ? h("div", { class: "alert warn" }, "There is no backup yet.") : null,
+    h("div", { class: "card table-card" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Backup", "Made", "By", "Records", "Size"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, d.backups.map((b) => h("tr", {}, h("td", { class: "mono" }, b.file), h("td", {}, when(b.created)),
+        h("td", {}, b.by), h("td", {}, String(b.total_records)), h("td", {}, size(b.size))))))),
+    h("div", { class: "card spaced" }, h("h2", {}, "Restore"),
+      h("p", {}, "Restore runs on the server, with the app stopped. It first backs up what is there now, then puts the files and every record back:"),
+      h("p", {}, h("code", {}, ".venv/Scripts/python -m pa_packet.backup restore output/backups/FILE.zip")),
+      h("p", { class: "muted small" }, `Backups are kept in ${d.folder}. A backup on the same disk does not survive that disk failing: ` +
+        "copy them somewhere else now and then, or set PA_BACKUP_DIR to a folder on another disk.")));
+}
+
 // ---------- users and account ----------
 
 async function showUsers() {
@@ -1041,10 +1138,11 @@ async function showUsers() {
     onSubmit: async (v) => { const r = await api("/api/users", v); await showUsers(); tempShown("User added", r.username, r.temp_password); },
   });
   view.replaceChildren(
-    head("Users", "Admin: staff enter charts and requests; reviewers review and decide; viewers can only read.",
+    head("Users", "Admin: staff enter charts and requests; reviewers review and decide; viewers can only read. " +
+      "Two-step sign-in asks for a code from an authenticator app as well as the password.",
       h("button", { class: "btn primary", type: "button", onclick: add }, "Add a user")),
     h("div", { class: "card table-card" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["User", "Role", "Status", ""].map((t) => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["User", "Role", "Status", "Two-step sign-in", ""].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, users.map((u) => {
         const self = u.username === ME.username;
         const role = h("select", { "aria-label": `Role of ${u.username}`, disabled: self,
@@ -1055,8 +1153,15 @@ async function showUsers() {
           h("td", {}, u.username, self ? h("span", { class: "muted small" }, " (you)") : null),
           h("td", {}, role),
           h("td", {}, u.disabled ? chip("sent_back", "Disabled") : u.must_change ? chip("in_review", "Must set password") : chip("approved", "Active")),
+          h("td", {}, u.two_step ? chip("approved", "On") : u.two_step_required ? chip("in_review", "Required, not set up") : chip("none", "Off"),
+            u.two_step && u.two_step_required ? h("div", { class: "muted small" }, "Required") : null),
           h("td", {}, h("div", { class: "toolbar" },
             h("button", { class: "btn small", type: "button", onclick: () => act(u.username, { action: "reset_password" }) }, "Reset password"),
+            h("button", { class: "btn small", type: "button", onclick: () => act(u.username, { action: u.two_step_required ? "allow_without_two_step" : "require_two_step" }) },
+              u.two_step_required ? "Stop requiring two-step" : "Require two-step"),
+            u.two_step && !self ? h("button", { class: "btn small", type: "button", onclick: () => {
+              if (confirm(`Reset two-step sign-in for ${u.username}? Use this when they lost their phone. They are signed out and set up their app again.`)) act(u.username, { action: "reset_two_step" });
+            } }, "Reset two-step") : null,
             self ? null : h("button", { class: `btn small${u.disabled ? "" : " danger"}`, type: "button",
               onclick: () => act(u.username, { action: u.disabled ? "enable" : "disable" }) }, u.disabled ? "Enable" : "Disable"))));
       })))));
@@ -1086,7 +1191,51 @@ function showAccount() {
   h("div", { class: "field" }, h("label", { for: again.id }, "New password again"), again),
   msg, h("button", { class: "btn primary", type: "submit" }, "Change password"));
   show(head("My account", `${ME.username} · ${LABEL[ME.role]}`),
-    ME.must_change ? h("div", { class: "alert warn" }, "Choose your own password before you continue.") : null, form);
+    ME.must_change ? h("div", { class: "alert warn" }, "Choose your own password before you continue.") : null, form,
+    ME.must_change ? null : twoStepCard());
+}
+
+function twoStepCard() {
+  const confirmSetup = (r) => formDialog({
+    title: "Add PA-Packet to your authenticator app", submit: "Turn on",
+    intro: ["In the app, add an account with a setup key and enter this key:",
+      h("span", { class: "setup-key mono" }, r.secret.match(/.{1,4}/g).join(" ")),
+      `Account: PA-Packet (${ME.username}), time-based. Then type the 6-digit code the app shows. On a computer that has an authenticator app, `,
+      h("a", { href: r.uri }, "this link"), " may add it for you."],
+    fields: [{ name: "code", label: "6-digit code", required: true, autocomplete: "one-time-code" }],
+    onSubmit: async (v) => {
+      await api("/api/account/two-step/confirm", v);
+      const wasGated = gated();
+      ME.two_step = true;
+      if (wasGated) location.hash = "#/"; else showAccount();
+    },
+  });
+  const turnOn = () => formDialog({
+    title: "Turn on two-step sign-in", submit: "Next",
+    intro: "Signing in will also need a 6-digit code from an authenticator app on your phone, such as Google Authenticator, Microsoft Authenticator or 1Password.",
+    fields: [{ name: "password", label: "Your password", kind: "password", required: true, autocomplete: "current-password" }],
+    onSubmit: async (v) => confirmSetup(await api("/api/account/two-step", v)),
+  });
+  const turnOff = () => formDialog({
+    title: "Turn off two-step sign-in", submit: "Turn off",
+    fields: [{ name: "password", label: "Your password", kind: "password", required: true, autocomplete: "current-password" },
+      { name: "code", label: "6-digit code from your app", required: true, autocomplete: "one-time-code" }],
+    onSubmit: async (v) => { await api("/api/account/two-step/off", v); ME.two_step = false; showAccount(); },
+  });
+  return h("div", { class: "card narrow spaced" },
+    h("h2", {}, "Two-step sign-in ", ME.two_step ? chip("approved", "On") : chip("none", "Off")),
+    h("p", { class: "muted small" }, ME.two_step ? "Signing in needs your password and a code from your authenticator app."
+      : "With it on, signing in needs your password and a 6-digit code from an authenticator app on your phone."),
+    ME.two_step_required && !ME.two_step ? h("div", { class: "alert warn" }, "An admin requires two-step sign-in for your account. Set it up to continue.") : null,
+    !ME.two_step ? h("button", { class: "btn primary", type: "button", onclick: turnOn }, "Turn on")
+      : ME.two_step_required ? h("p", { class: "muted small" }, "An admin requires it, so it stays on. If you lose your phone, ask an admin to reset it.")
+        : h("button", { class: "btn", type: "button", onclick: turnOff }, "Turn off"));
+}
+
+function notFound() {
+  document.title = "Page not found · PA-Packet";
+  show(head("Page not found", "There is no page at this address, or your role cannot open it."),
+    h("a", { class: "btn primary", href: "#/" }, "Go to the packets"));
 }
 
 // ---------- routing ----------
@@ -1094,7 +1243,7 @@ function showAccount() {
 async function route() {
   clearTimeout(pollTimer);
   for (const d of document.querySelectorAll("dialog")) d.close();
-  if (ME.must_change && location.hash !== "#/account") { location.hash = "#/account"; return; }
+  if (gated() && location.hash !== "#/account") { location.hash = "#/account"; return; }
   const hash = location.hash || "#/";
   const packet = hash.match(/^#\/packet\/([A-Za-z0-9.-]+)$/);
   const print = hash.match(/^#\/print\/([A-Za-z0-9.-]+)$/);
@@ -1117,11 +1266,14 @@ async function route() {
     else if (name === "eval") await showEval();
     else if (name === "audit") await showAudit();
     else if (name === "users" && can("manage_users")) await showUsers();
+    else if (name === "backups" && can("backup")) await showBackups();
     else if (name === "account") showAccount();
-    else await showPackets();
+    else if (name === "packets") await showPackets();
+    else notFound();
     view.querySelector("h1")?.focus({ preventScroll: true });
   } catch (x) {
-    view.replaceChildren(h("div", { class: "alert error", role: "alert" }, x.message));
+    view.replaceChildren(h("div", { class: "alert error", role: "alert" }, x.message),
+      h("button", { class: "btn", type: "button", onclick: route }, "Try again"));
   }
 }
 
@@ -1133,15 +1285,16 @@ document.getElementById("signout").addEventListener("click", async () => {
 (async () => {
   try {
     ME = await api("/api/me");
-    if (!ME.must_change) OPTIONS = await api("/api/options");
+    if (!gated()) OPTIONS = await api("/api/options");
   } catch (x) {
-    view.replaceChildren(h("div", { class: "alert error", role: "alert" }, x.message));
+    view.replaceChildren(h("div", { class: "alert error", role: "alert" }, x.message),
+      h("button", { class: "btn", type: "button", onclick: () => location.reload() }, "Try again"));
     return;
   }
   document.getElementById("who").textContent = `${ME.username} · ${LABEL[ME.role]}`;
   for (const a of document.querySelectorAll("[data-perm]")) a.hidden = !can(a.dataset.perm);
   window.addEventListener("hashchange", async () => {
-    if (!OPTIONS && !ME.must_change) OPTIONS = await api("/api/options");
+    if (!OPTIONS && !gated()) OPTIONS = await api("/api/options");
     route();
   });
   route();

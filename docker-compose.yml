@@ -1,5 +1,17 @@
 services:
   fhir:
-    image: hapiproject/hapi:latest
+    image: hapiproject/hapi:v9.0.0-1  # pinned: the version the app and the backups were tested with
     ports:
       - "127.0.0.1:8080:8080"
+    environment:
+      # keep the records on disk; the image's default database lives in memory and a restart loses every record
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/home/nonroot/hapi
+      # a restore writes records back under their own IDs, and Synthea's organizations have numeric ones
+      HAPI_FHIR_CLIENT_ID_STRATEGY: ANY
+      HAPI_FHIR_SERVER_ID_STRATEGY: UUID
+    volumes:
+      - fhir-data:/home/nonroot
+    restart: unless-stopped
+
+volumes:
+  fhir-data:

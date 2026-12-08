@@ -1,6 +1,8 @@
 """The chart pages against the real FHIR server: create a patient, records and a request in the app, then check
 what Claude's tools see. Skipped when the FHIR server is not running (docker compose up -d). Everything it
 creates is deleted again at the end."""
+import base64
+import copy
 import importlib.util
 import json
 import tempfile
@@ -21,10 +23,10 @@ def fhir_up():
         return False
 
 
-READY = importlib.util.find_spec("starlette") and (ROOT / "output/cases/manifest.json").exists() and fhir_up()
+READY = importlib.util.find_spec("starlette") and fhir_up()
 
 
-@unittest.skipUnless(READY, "needs the venv, the built cases and the FHIR server")
+@unittest.skipUnless(READY, "needs the venv and the FHIR server")
 class LiveChartTests(unittest.TestCase):
     def setUp(self):
         from starlette.testclient import TestClient
@@ -118,6 +120,38 @@ class LiveChartTests(unittest.TestCase):
             self.assertIn(a, actions)
         removal = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'remove_record'")[0]["detail"])
         self.assertEqual(removal["reason"], "wrong patient")
+
+    def test_a_patient_copied_from_the_hospital_test_system_works_with_claudes_tools(self):
+        from pa_packet import mcp_server
+        # the shape the Oracle Health test server returns, cut down; the copy is written to the real FHIR server
+        chart = ({"resourceType": "Patient", "id": "900", "name": [{"family": "Testsystem", "given": ["Ana"]}],
+                  "gender": "female", "birthDate": "1980-02-02", "managingOrganization": {"reference": "Organization/675844"}},
+                 [{"resourceType": "Condition", "id": "902", "subject": {"reference": "Patient/900"},
+                   "code": {"text": "Low back pain"}, "onsetDateTime": "2026-09-01",
+                   "clinicalStatus": {"coding": [{"code": "active"}]}},
+                  {"resourceType": "Encounter", "id": "901", "status": "finished", "class": {"code": "AMB"},
+                   "subject": {"reference": "Patient/900"}, "period": {"start": "2026-11-02T10:00:00Z"},
+                   "reasonReference": [{"reference": "Condition/902"}],
+                   "serviceProvider": {"reference": "Organization/675844", "display": "Model Clinic"}},
+                  {"resourceType": "DocumentReference", "id": "903", "status": "current",
+                   "subject": {"reference": "Patient/900"}, "date": "2026-11-02T10:30:00Z", "type": {"text": "Progress note"},
+                   "context": {"encounter": [{"reference": "Encounter/901"}]},
+                   "content": [{"attachment": {"contentType": "text/plain",
+                                               "data": base64.b64encode(b"Back pain for two months.").decode()}}]}])
+        with mock.patch.object(self.web.sandbox, "fetch", lambda pid: copy.deepcopy(chart)):
+            pid = self.post("/api/test-system/import", {"id": "900"})["id"]
+            self.created.append(f"Patient/{pid}")
+            view = self.client.get(f"/api/patients/{pid}").json()
+            ids = {t: [row["summary"]["id"] for row in view["sections"][t]] for t in ("Condition", "Encounter", "DocumentReference")}
+            self.created += ids["Condition"] + ids["Encounter"] + ids["DocumentReference"]  # deleted newest first
+            self.assertEqual(view["patient"]["kind"], "test system")
+            self.assertEqual(self.client.post("/api/test-system/import", json={"id": "900"}).status_code, 409)
+        req = self.add(pid, "ServiceRequest", {"service": "72148", "date": "2026-12-01", "reason": ids["Condition"][0]})
+        visit = mcp_server.search_records(req, "Encounter")["records"][0]
+        self.assertEqual((visit["id"], visit["date"]), (ids["Encounter"][0], "2026-11-02"))
+        self.assertEqual(visit["reasons"], [f"{ids['Condition'][0]} (Low back pain)"])  # the link survived the copy
+        self.assertEqual(mcp_server.read_note(req, ids["DocumentReference"][0])["text"], "Back pain for two months.")
+        self.assertEqual(mcp_server._read(f"Patient/{pid}")["managingOrganization"], {"display": "Organization/675844"})
 
 
 if __name__ == "__main__":

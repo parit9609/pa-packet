@@ -19,11 +19,21 @@ Needs Python 3.10 or newer. No packages to install (the web app tests are skippe
     python -m unittest discover -s tests -v
     .venv/Scripts/python -m unittest discover -s tests -v     # all tests, after the setup below
 
+GitHub runs every test on each push (`.github/workflows/tests.yml`), with a throwaway FHIR server.
+
 ## Start a local FHIR server (needs Docker)
 
     docker compose up -d
 
-It serves at http://localhost:8080/fhir once it has started.
+It serves at http://localhost:8080/fhir once it has started. The records are kept on disk in the Docker
+volume `fhir-data`, so they survive a restart; `docker compose down -v` deletes them.
+
+Before Phase 4 the server kept its records in memory, and a restart lost them all. If yours was started
+before then, back it up first, then let Compose recreate it and put the records back:
+
+    .venv/Scripts/python -m pa_packet.backup
+    docker compose up -d
+    .venv/Scripts/python -m pa_packet.backup restore output/backups/<the file it just made> --yes
 
 ## Build the 44 test patients (needs Docker)
 Synthea runs in a Java container, so Java need not be installed. In Git Bash on Windows, put
@@ -81,14 +91,14 @@ chart, create an MRI request, ask Claude to draft the packet, review each answer
 and manage users. Every sign-in, chart change, Claude run, review and decision goes into an audit log
 that the database will not let anyone edit or delete.
 
-    .venv/Scripts/python -m pa_packet.web adduser alice     # create an admin (or reset a password)
+    .venv/Scripts/python -m pa_packet.web adduser alice     # create an admin (or reset a password and two-step sign-in)
     .venv/Scripts/python -m pa_packet.web                   # open http://127.0.0.1:8000
 
 Roles, checked by the server on every request:
 
 | Role | Can |
 |---|---|
-| admin | everything, including the Users page and approving coverage policies |
+| admin | everything, including the Users and Backups pages and approving coverage policies |
 | staff | add patients, chart records and requests; ask Claude to draft |
 | reviewer | ask Claude to draft; review answers; approve or send back; edit policy drafts; mark test cases; run the evaluation |
 | viewer | read only |
@@ -138,6 +148,32 @@ conservative_care is met)`.
   version, every answer with its evidence, the decision and the audit trail). Use the browser's Print
   and pick "Save as PDF".
 
+## Safety (Phase 4)
+- **Two-step sign-in:** on My account, anyone can turn on codes from an authenticator app (Google
+  Authenticator, Microsoft Authenticator, 1Password and the like): add the setup key shown, then type a
+  code. Signing in then needs the password and the current code, and each code works once. Admins can
+  require it for a user, who must then set it up before doing anything else, and can reset it when
+  someone loses their phone. Wrong codes count towards the 5-failures lock. No QR code: type the key.
+- **Backups:** the app backs everything up once a day while it runs: every FHIR record, `app.db`, the
+  policies, the test cases, and Claude's drafts and evaluation runs, in one zip in `output/backups/`
+  (or the folder in `PA_BACKUP_DIR`). The newest 14 are kept. Admins see them, and can make one, on the
+  Backups page; a failed backup shows there too. Copy them to another disk now and then.
+
+      .venv/Scripts/python -m pa_packet.backup                      # back up now
+      .venv/Scripts/python -m pa_packet.backup restore FILE.zip     # stop the app first
+
+  A restore first backs up what is there now, puts the app's files back as they were, and writes
+  every record back under its own ID. Only the newest version of each record comes back, and
+  records added after the backup stay.
+- **Hospital test system:** on the Patients page, "Copy from a hospital test system" searches Oracle
+  Health's public test server (made-up patients, no sign-in) and copies one patient with their
+  conditions, visits, procedures, medicines, observations and plain-text notes, up to 200 of each.
+  It shows the app and Claude's tools working on a real vendor's record format. The copy gets new IDs,
+  and references to things not copied (doctors, clinics) keep only their names. The name you search
+  for is sent to Oracle's server. Epic's test system needs an app registration, so it is not included.
+- **Error pages:** a missing page or a server error shows a plain page or message, never a stack trace;
+  the details go to the server's log.
+
 ## Plan
 - [ ] Week 1: read 3 payer policies, talk to 2 billing people, write a one-page brief ([brief](docs/week1_brief.md) done; interviews still to do)
 - [x] Week 2: generate patients with [Synthea](https://github.com/synthetichealth/synthea) and load them
@@ -150,6 +186,7 @@ conservative_care is met)`.
 - [x] Phase 1: patients, charts, requests, users and roles, all in the app
 - [x] Phase 2: coverage policies in the app, with versions and approval; knee MRI as a second service
 - [x] Phase 3: test cases and the evaluation in the app; print or save a packet as PDF
+- [x] Phase 4: two-step sign-in, daily backups with restore, tests on every push, error pages, hospital test system
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
@@ -161,4 +198,6 @@ conservative_care is met)`.
 - `web/` the app's pages
 - `docs/` research notes
 - `tests/` tests
-- `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`
+- `.github/workflows/` the tests GitHub runs on each push
+- `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`,
+  `backups/`

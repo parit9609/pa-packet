@@ -22,6 +22,10 @@
           <label for="password">Password</label>
           <input type="password" id="password" name="password" autocomplete="current-password" required>
         </div>
+        <div class="field" id="code-field" hidden>
+          <label for="code">6-digit code from your authenticator app</label>
+          <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7">
+        </div>
         <div id="error" class="alert error" role="alert" hidden></div>
         <button class="btn primary block" type="submit">Sign in</button>
       </form>

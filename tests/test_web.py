@@ -1,5 +1,6 @@
-"""Sign-in, roles, user admin, the review rules and the audit log. Needs the venv (pip install -r requirements.txt)
-and the built cases (output/cases/manifest.json); skipped otherwise. Does not need the FHIR server or Claude."""
+"""Sign-in, roles, user admin, the review rules and the audit log. Needs the venv (pip install -r requirements.txt);
+skipped otherwise. Does not need the FHIR server, the built test patients or Claude."""
+import base64
 import copy
 import importlib.util
 import json
@@ -12,8 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-READY = importlib.util.find_spec("starlette") and importlib.util.find_spec("mcp") \
-    and (ROOT / "output/cases/manifest.json").exists()
+READY = importlib.util.find_spec("starlette") and importlib.util.find_spec("mcp")
 
 ANSWERS = {c: {"status": s, "citations": [f"Encounter/{c}"], "reason": "", "problems": []} for c, s in
            {"pain_duration": "met", "conservative_care": "met", "recent_evaluation": "met", "red_flag": "not_met"}.items()}
@@ -21,7 +21,7 @@ PATIENT = "Patient/8256422f-56a7-3d75-3013-a2d650d66fab"  # case c01's patient: 
 PASSWORD = "correct horse 1"
 
 
-@unittest.skipUnless(READY, "needs the venv and output/cases/manifest.json")
+@unittest.skipUnless(READY, "needs the venv")
 class WebTests(unittest.TestCase):
     def setUp(self):
         from starlette.testclient import TestClient
@@ -33,7 +33,8 @@ class WebTests(unittest.TestCase):
         for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs"),
                   mock.patch.object(web, "packet_patient", lambda pid: PATIENT),
                   mock.patch.object(web.policies, "DIR", tmp / "policies"),
-                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json")):
+                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json"),
+                  mock.patch.object(web, "FILE_TEST_PATIENTS", {PATIENT})):  # as output/cases/manifest.json says
             p.start()
             self.addCleanup(p.stop)
         web.init_db()
@@ -271,6 +272,128 @@ class WebTests(unittest.TestCase):
         self.assertEqual(self.web.current_draft("c01-mri")["run"], "app")
         (runs / "app" / "c01-mri.json").unlink()
         self.assertEqual(self.web.current_draft("c01-mri")["run"], "eval-1")
+
+    def test_two_step_codes_match_the_standard(self):
+        secret = base64.b32encode(b"12345678901234567890").decode()  # RFC 6238's test key
+        self.assertEqual(self.web.totp(secret, 59 // 30), "287082")  # its SHA-1 code at 59 s, last 6 digits
+        self.assertEqual(self.web.totp(secret, 1111111109 // 30), "081804")
+
+    def test_two_step_sign_in(self):
+        web, code = self.web, lambda secret, ahead=0: web.totp(secret, int(time.time()) // 30 + ahead)
+        self.login("rita")
+        other = dict(self.client.cookies)  # a second session of rita's, signed out when two-step goes on
+        self.login("rita")
+        self.assertEqual(self.client.post("/api/account/two-step", json={"password": "wrong"}).status_code, 400)
+        setup = self.client.post("/api/account/two-step", json={"password": PASSWORD}).json()
+        self.assertTrue(setup["uri"].startswith("otpauth://totp/PA-Packet%3Arita?secret="))
+        confirm = lambda c: self.client.post("/api/account/two-step/confirm", json={"code": c})
+        self.assertEqual(confirm("000000" if code(setup["secret"]) != "000000" else "111111").status_code, 400)
+        self.assertEqual(confirm(code(setup["secret"])).status_code, 200)
+        self.assertTrue(self.client.get("/api/me").json()["two_step"])
+        mine = dict(self.client.cookies)
+        self.client.cookies.clear()
+        self.client.cookies.update(other)
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
+
+        sign_in = lambda c=None: self.client.post("/api/login", json={"username": "rita", "password": PASSWORD, "code": c})
+        r = sign_in()
+        self.assertEqual((r.status_code, r.json()["need_code"]), (401, True))
+        self.assertEqual(self.client.get("/api/me").status_code, 401)  # the password alone gives no session
+        self.assertEqual(sign_in("12345x").status_code, 401)
+        later = code(setup["secret"], 1)  # the confirm code's step is used up; the next one is still in the window
+        self.assertEqual(sign_in(later).status_code, 200)
+        self.assertEqual(sign_in(later).status_code, 401)  # a code works once
+        failures = [json.loads(e["detail"]).get("reason") for e in web.query("SELECT detail FROM audit WHERE action = 'login_failed'")]
+        self.assertEqual(failures.count("wrong two-step code"), 2)
+
+        self.client.cookies.update(mine)
+        off = lambda pw, c: self.client.post("/api/account/two-step/off", json={"password": pw, "code": c})
+        self.assertEqual(off(PASSWORD, "000000").status_code, 400)
+        self.login()  # alice, an admin, requires it for rita: rita cannot turn it off, and a reset makes her set it up again
+        users = lambda body: self.client.post("/api/users/rita", json=body)
+        self.assertEqual(users({"action": "require_two_step"}).status_code, 200)
+        self.assertEqual(users({"action": "reset_two_step"}).status_code, 200)
+        self.assertEqual(self.client.post("/api/users/alice", json={"action": "reset_two_step"}).status_code, 400)
+        listed = {u["username"]: u for u in self.client.get("/api/users").json()["users"]}
+        self.assertEqual((listed["rita"]["two_step"], listed["rita"]["two_step_required"]), (0, 1))
+        self.assertEqual(self.login("rita").status_code, 200)  # no secret now: the password signs in...
+        self.assertEqual(self.client.get("/api/packets").status_code, 403)  # ...but only to set it up
+        self.assertEqual(self.client.get("/api/me").status_code, 200)
+        setup = self.client.post("/api/account/two-step", json={"password": PASSWORD}).json()
+        self.assertEqual(confirm(code(setup["secret"])).status_code, 200)
+        self.assertEqual(self.client.get("/api/options").status_code, 200)
+        self.assertEqual(off(PASSWORD, code(setup["secret"], 1)).status_code, 403)  # required: stays on
+        actions = [e["action"] for e in web.query("SELECT action FROM audit")]
+        for a in ("two_step_on", "two_step_required", "two_step_reset"):
+            self.assertIn(a, actions)
+
+    def test_error_pages(self):
+        from starlette.testclient import TestClient
+        r = self.client.get("/no-such-page")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("Page not found", r.text)
+        self.assertTrue(r.headers["content-type"].startswith("text/html"))
+        self.login()
+        self.assertEqual(self.client.get("/api/no-such-thing").json(), {"error": "There is no page at this address. Check the link."})
+        client = TestClient(self.web.app, raise_server_exceptions=False)
+        client.cookies.update(self.client.cookies)
+        with mock.patch.object(self.web.backup, "backups", side_effect=RuntimeError("secret detail")):
+            r = client.get("/api/backups")
+        self.assertEqual(r.status_code, 500)
+        self.assertIn("did not expect", r.json()["error"])
+        self.assertNotIn("secret detail", r.text)  # the details go to the server's log, not the browser
+
+    def test_backups_page(self):
+        tmp = self.web.DB.parent / "backups"
+        with mock.patch.object(self.web.backup, "DIR", tmp), \
+                mock.patch.object(self.web.backup, "record_counts", lambda: {"Patient": 1}), \
+                mock.patch.object(self.web.backup, "all_records", lambda t: [{"resourceType": "Patient", "id": "p-1"}]):
+            self.login("rita")
+            self.assertEqual(self.client.post("/api/backups", json={}).status_code, 403)  # admins only
+            self.login()
+            made = self.client.post("/api/backups", json={}).json()
+            self.assertEqual((made["by"], made["total_records"]), ("alice", 1))
+            self.web.log(None, "backup_failed", error="cannot reach the FHIR server")
+            listed = self.client.get("/api/backups").json()
+            self.assertEqual([b["file"] for b in listed["backups"]], [made["file"]])
+            self.assertEqual(listed["last_failure"]["error"], "cannot reach the FHIR server")
+        self.assertIn("backup_made", [e["action"] for e in self.web.query("SELECT action FROM audit")])
+
+    def test_daily_backup_runs_when_the_newest_is_a_day_old_and_logs_failures(self):
+        stop, made = threading.Event(), []
+        stop.wait = lambda seconds: stop.set()  # one round of the hourly loop
+        for age, make in ((None, lambda db, by: made.append(by) or {"file": "b.zip", "total_records": 3}),
+                          (2 * 86400, mock.Mock(side_effect=self.web.mcp_server.ToolError("cannot reach the FHIR server"))),
+                          (3600, mock.Mock(side_effect=AssertionError("a backup an hour old is new enough")))):
+            stop.clear()
+            with mock.patch.object(self.web.backup, "age", lambda: age), mock.patch.object(self.web.backup, "make", make):
+                self.web.auto_backup(stop)
+        self.assertEqual(made, ["automatic"])
+        logged = {e["action"]: json.loads(e["detail"]) for e in self.web.query("SELECT action, detail FROM audit")}
+        self.assertEqual(logged["backup_made"]["by"], "automatic")
+        self.assertEqual(logged["backup_failed"]["error"], "cannot reach the FHIR server")
+
+    def test_copy_a_patient_from_the_hospital_test_system(self):
+        chart = ({"resourceType": "Patient", "id": "12744580", "name": [{"family": "SMART", "given": ["JOHN"]}]},
+                 [{"resourceType": "Condition", "id": "c9", "subject": {"reference": "Patient/12744580"}}])
+        sent = []
+        with mock.patch.object(self.web.sandbox, "fetch", lambda pid: copy.deepcopy(chart)), \
+                mock.patch.object(self.web, "fhir_search", lambda path: []), \
+                mock.patch.object(self.web, "fhir_send", lambda method, path, body: sent.append(body)):
+            imp = lambda body: self.client.post("/api/test-system/import", json=body)
+            self.login("val")
+            self.assertEqual(imp({"id": "12744580"}).status_code, 403)
+            self.login("sam")
+            self.assertEqual(imp({"id": "../x"}).status_code, 400)
+            self.assertEqual(self.client.get("/api/test-system/patients?q=1").status_code, 400)
+            r = imp({"id": "12744580"}).json()
+        self.assertEqual((r["name"], r["kind"]), ("JOHN SMART", "test system"))
+        patient, condition = (e["resource"] for e in sent[0]["entry"])
+        self.assertEqual(condition["subject"], {"reference": f"Patient/{patient['id']}"})
+        detail = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'import_test_patient'")[0]["detail"])
+        self.assertEqual((detail["records"], detail["source"]), (1, "Oracle Health open sandbox Patient/12744580"))
+        with mock.patch.object(self.web, "fhir_search", lambda path: [patient]):
+            self.assertEqual(self.client.post("/api/test-system/import", json={"id": "12744580"}).status_code, 409)
 
     def test_audit_log_is_append_only(self):
         self.login()

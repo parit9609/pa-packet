@@ -16,86 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pa_packet.guardrails import check_answer  # noqa: E402
-
-SCT, RX, LOINC = "http://snomed.info/sct", "http://www.nlm.nih.gov/research/umls/rxnorm", "http://loinc.org"
-CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07
-    "low_back_pain": (SCT, "279039007", "Low back pain"),
-    "sciatica": (SCT, "23056005", "Sciatica"),
-    "urinary_incontinence": (SCT, "165232002", "Urinary incontinence"),
-    "foot_drop": (SCT, "6077001", "Foot-drop"),
-    "colon_cancer": (SCT, "93761005", "Primary malignant neoplasm of colon"),
-    "lung_cancer": (SCT, "254637007", "Non-small cell lung cancer"),
-    "osteoporosis": (SCT, "64859006", "Osteoporosis"),
-    "knee_pain": (SCT, "30989003", "Knee pain"),
-    "ankle_sprain": (SCT, "44465007", "Sprain of ankle"),
-    "fever": (SCT, "386661006", "Fever"),
-    "physical_therapy": (SCT, "91251008", "Physical therapy procedure"),
-    "exercise_therapy": (SCT, "229065009", "Exercise therapy"),
-    "symptom_visit": (SCT, "185345009", "Encounter for symptom"),
-    "general_exam": (SCT, "162673000", "General examination of patient"),
-    "ibuprofen": (RX, "197806", "ibuprofen 600 MG Oral Tablet"),
-    "naproxen": (RX, "198014", "naproxen 500 MG Oral Tablet"),
-    "body_temp": (LOINC, "8310-5", "Body temperature"),
-    "progress_note": (LOINC, "11506-3", "Progress note"),
-    "mri_lumbar": ("http://www.ama-assn.org/go/cpt", "72148", "MRI lumbar spine without contrast"),
-}
-DOSE = {"ibuprofen": "600 mg by mouth three times a day with food", "naproxen": "500 mg by mouth twice a day with food"}
-
-# A base patient with any of these could change a label, so it is not used.
-BAD_CONDITION = ("back pain", "chronic pain", "sciatica", "neoplasm", "cancer", "carcinoma", "malignan", "metasta",
-                 "osteoporosis", "incontinence", "drug abuse", "misuses drugs", "opioid", "overdose", "transplant",
-                 "end-stage renal", "sepsis", "septic", "fibromyalgia", "fracture", "scoliosis", "rheumatoid")
-BAD_MED_EVER = ("oxycodone", "hydrocodone", "fentanyl", "codeine", "meperidine", "tramadol", "buprenorphine",
-                "methotrexate", "tacrolimus")
-BAD_MED_LAST_YEAR = ("ibuprofen", "naproxen", "acetaminophen")
-BAD_PROC_LAST_YEAR = ("physical therapy", "rehabilitation", "occupational therapy", "dialysis")
-
-
-def cc(key):
-    system, code, display = CODES[key]
-    return {"coding": [{"system": system, "code": code, "display": display}], "text": display}
-
-
-def first_date(r, *fields):
-    for f in fields:
-        v = r.get(f)
-        if isinstance(v, dict):
-            v = v.get("start")
-        if v:
-            return date.fromisoformat(v[:10])
-    return None
-
-
-def problems_with_base(bundle, request):
-    """Why this Synthea patient can't be a clean base, or [] if it can."""
-    out = []
-    for e in bundle["entry"]:
-        r, t = e["resource"], e["resource"]["resourceType"]
-        text = json.dumps(r.get("code") or r.get("medicationCodeableConcept") or {}).lower()
-        if t == "DocumentReference":  # Synthea notes list the patient's current medicines
-            text = " ".join(base64.b64decode(c["attachment"].get("data", "")).decode(errors="replace")
-                            for c in r.get("content", [])).lower()
-        when = first_date(r, "authoredOn", "performedPeriod", "performedDateTime", "effectiveDateTime", "date")
-        recent = when is not None and (request - when).days <= 365
-        if t == "Patient" and "deceasedDateTime" in r:
-            out.append("deceased")
-        elif t == "Condition" and any(w in text for w in BAD_CONDITION):
-            out.append(text[:60])
-        elif t in ("MedicationRequest", "Medication") and any(w in text for w in BAD_MED_EVER):
-            out.append(text[:60])
-        elif t == "MedicationRequest" and (recent or r.get("status") == "active") \
-                and any(w in text for w in BAD_MED_LAST_YEAR):
-            out.append(text[:60])
-        elif t == "DocumentReference" and recent and any(w in text for w in BAD_MED_LAST_YEAR + BAD_PROC_LAST_YEAR):
-            out.append("recent note mentions pain medicine or therapy")
-        elif t == "DocumentReference" and when and (request - when).days <= 180 and "fever" in text:
-            out.append("note in the last 6 months mentions fever")
-        elif t == "Procedure" and recent and any(w in text for w in BAD_PROC_LAST_YEAR):
-            out.append(text[:60])
-        elif t == "Observation" and '"8310-5"' in text and when and (request - when).days <= 180 \
-                and r.get("valueQuantity", {}).get("value", 0) >= 38:
-            out.append("recent fever")
-    return out
+from pa_packet.records import DOSE, cc  # noqa: E402
+from pa_packet.synthea import problems_with_base  # noqa: E402
 
 
 def make_resource(rec, patient, request):

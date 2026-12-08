@@ -14,9 +14,10 @@ and waits for a human to approve it.
 3. Nothing is submitted without human approval.
 
 ## Run the starter test
-Needs Python 3.10 or newer. No packages to install.
+Needs Python 3.10 or newer. No packages to install (the web app tests are skipped without them).
 
     python -m unittest discover -s tests -v
+    .venv/Scripts/python -m unittest discover -s tests -v     # all tests, after the setup below
 
 ## Start a local FHIR server (needs Docker)
 
@@ -52,6 +53,7 @@ or submit anything. Claude runs on your Claude plan, so no API key is needed.
     claude -p "Fill the prior-authorization criteria for ServiceRequest/c01-mri using only the pa-packet tools. Follow the server instructions." --mcp-config .mcp.json --strict-mcp-config --tools "" --allowedTools "mcp__pa-packet"
 
 `--tools ""` turns off Claude Code's file tools, so it cannot read the answer key in `eval/`.
+In Windows PowerShell write `--tools '""'`: it drops a plain `""`.
 
 **Claude Desktop:** add this to `%APPDATA%\Claude\claude_desktop_config.json` (change the paths to
 where this folder is), then restart Desktop:
@@ -61,15 +63,58 @@ where this folder is), then restart Desktop:
       "args": ["-m", "pa_packet.mcp_server"],
       "env": {"PYTHONPATH": "D:\\pa-packet"}}}}
 
+## Fill packets with Claude and score them (Weeks 5 and 6)
+`pa_packet/agent.py` runs `claude -p` with only the pa-packet tools, on your Claude plan. It removes any
+`ANTHROPIC_API_KEY` first, so it never bills an API account. It re-checks every answer and applies the
+policy's approval rule. Sonnet is the default because it uses less of the plan's usage limit.
+
+    .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri          # one packet, printed
+    .venv/Scripts/python scripts/run_eval.py --run baseline                 # all 44, scored
+
+Each case is saved in `output/runs/<run>/` as it finishes; if the plan's usage limit stops a run, run the
+same command later and it picks up where it stopped. Results: [docs/eval_results.md](docs/eval_results.md).
+
+## The app (Week 8, then Phase 1)
+Everything happens in the app: create a made-up patient (or load a sample Synthea patient), fill in the
+chart, create an MRI request, ask Claude to draft the packet, review each answer, approve or send back,
+and manage users. Every sign-in, chart change, Claude run, review and decision goes into an audit log
+that the database will not let anyone edit or delete.
+
+    .venv/Scripts/python -m pa_packet.web adduser alice     # create an admin (or reset a password)
+    .venv/Scripts/python -m pa_packet.web                   # open http://127.0.0.1:8000
+
+Roles, checked by the server on every request:
+
+| Role | Can |
+|---|---|
+| admin | everything, including the Users page |
+| staff | add patients, chart records and requests; ask Claude to draft |
+| reviewer | ask Claude to draft; review answers; approve or send back |
+| viewer | read only |
+
+- Admins add users on the Users page. The new user gets a temporary password and must choose their
+  own at first sign-in. Users are disabled, never deleted. `adduser NAME --role staff` also works.
+- Chart records: pick from a short list of verified codes or type a name. Dates cannot be in the
+  future. An edit saves a new version of the record (the FHIR server keeps the old one). Remove marks
+  a record "entered in error" with a reason: it stays in the history, but Claude no longer sees it.
+- The 44 test-case patients are locked, so the evaluation stays valid.
+- A packet cannot be approved if the chart changed after Claude drafted it; ask Claude to redraft.
+  Claude drafts one packet at a time, in order.
+- When the person approving also entered that patient's chart, the audit log says so.
+- Synthetic data only: the app asks you to confirm every new patient is made up.
+
+It needs the FHIR server running. Accounts, sessions and the audit log live in `output/app.db`.
+
 ## Plan
 - [ ] Week 1: read 3 payer policies, talk to 2 billing people, write a one-page brief ([brief](docs/week1_brief.md) done; interviews still to do)
 - [x] Week 2: generate patients with [Synthea](https://github.com/synthetichealth/synthea) and load them
 - [x] Week 3: hand-label 30 to 50 test cases (44 in `eval/cases.json`)
 - [x] Week 4: MCP server to read patient records and policies
-- [ ] Week 5: first agent that fills one form with citations
-- [ ] Week 6: eval suite and baseline score
-- [ ] Week 7: fix the top 3 failures
-- [ ] Week 8: review screen and audit log
+- [x] Week 5: first agent that fills one form with citations
+- [x] Week 6: eval suite and baseline score
+- [x] Week 7: fix the top 3 failures (none to fix: 352/352 over two runs; the test set needs harder cases, see [results](docs/eval_results.md))
+- [x] Week 8: review screen and audit log
+- [x] Phase 1: patients, charts, requests, users and roles, all in the app
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
@@ -77,6 +122,7 @@ where this folder is), then restart Desktop:
 - `pa_packet/` code
 - `criteria/` coverage rules as JSON (a composite of public guidelines, not a real payer policy)
 - `eval/` hand-labeled test cases
-- `scripts/` builds and loads the test patients, and checks the MCP server
+- `scripts/` builds and loads the test patients, checks the MCP server, runs the eval
+- `web/` the app's pages
 - `docs/` research notes
 - `tests/` tests

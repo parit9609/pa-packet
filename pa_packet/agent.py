@@ -1,0 +1,114 @@
+"""Week 5 agent: Claude fills one packet using only the read-only pa-packet MCP tools.
+
+It runs Claude Code (`claude -p`) on your Claude plan. No API key is used: one in the environment is removed.
+
+    .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from pa_packet import mcp_server
+from pa_packet.packet import decide, parse_reply
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNS = ROOT / "output" / "runs"
+DEFAULT_MODEL = "sonnet"  # uses less of the plan's usage limit than opus; --model opus to compare
+PROMPT = (
+    "Fill the prior-authorization criteria for {request_id} using only the pa-packet tools. "
+    "Follow the server instructions. Reply with only a JSON object and no other text, with one entry for "
+    "every criterion in the policy, shaped like: "
+    '{{"pain_duration": {{"status": "met", "citations": ["Condition/abc"], "reason": "one sentence"}}}}. '
+    "status is met, not_met or insufficient.")
+
+
+class AgentError(Exception):
+    """Claude Code could not produce a reply (not installed, usage limit, timeout)."""
+
+
+def claude_exe():
+    path = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
+    if not path:
+        raise AgentError("Claude Code is not installed; see https://claude.com/claude-code")
+    if path.lower().endswith((".cmd", ".bat")):  # npm shim: run the real exe so cmd.exe never parses the prompt
+        exe = Path(path).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        if not exe.exists():
+            raise AgentError(f"{path} is a batch file; set CLAUDE_BIN to the path of claude.exe")
+        return str(exe)
+    return path
+
+
+def ask_claude(request_id, model):
+    cmd = [claude_exe(), "-p", PROMPT.format(request_id=request_id),
+           "--mcp-config", str(ROOT / ".mcp.json"), "--strict-mcp-config",
+           "--tools", "",  # no file tools, so Claude cannot open the answer key in eval/
+           "--allowedTools", "mcp__pa-packet", "--output-format", "json", "--model", model]
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # always the Claude plan
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=900)
+    except subprocess.TimeoutExpired as err:
+        raise AgentError("Claude did not finish within 15 minutes") from err
+    try:
+        out = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        raise AgentError((proc.stderr or proc.stdout or f"claude exited with code {proc.returncode}").strip()[:500])
+    if out.get("is_error") or proc.returncode:
+        raise AgentError(str(out.get("result") or out.get("subtype") or "claude failed")[:500])
+    return out
+
+
+def fill_packet(request_id, model=DEFAULT_MODEL):
+    """Claude's answer to every policy criterion, each re-checked here, and the decision they lead to.
+    An answer whose citations fail the check counts as insufficient in the decision."""
+    started = time.time()
+    out = ask_claude(request_id, model)
+    result = {"request_id": request_id, "model": model,
+              "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "turns": out.get("num_turns"), "seconds": round(time.time() - started)}
+    try:
+        reply = parse_reply(out.get("result") or "")
+    except ValueError as err:
+        return result | {"error": f"Claude's reply was not a JSON object ({err})", "error_kind": "reply",
+                         "reply": (out.get("result") or "")[:2000]}
+    answers = {}
+    for criterion in mcp_server.get_policy()["criteria"]:
+        cid = criterion["id"]
+        a = reply.get(cid) if isinstance(reply, dict) and isinstance(reply.get(cid), dict) else None
+        if a is None:
+            answers[cid] = {"status": None, "citations": [], "reason": "", "problems": ["no answer"]}
+            continue
+        cites = [str(c) for c in a.get("citations") or []] if isinstance(a.get("citations"), list) else []
+        status = a.get("status")
+        answers[cid] = {"status": status, "citations": cites, "reason": str(a.get("reason") or "")[:1000],
+                        "problems": mcp_server.check_answer(request_id, cid, str(status), cites)["problems"]}
+    result["answers"] = answers
+    result["decision"] = decide({c: a["status"] if not a["problems"] else "insufficient"
+                                 for c, a in answers.items()})
+    return result
+
+
+def run_case(request_id, run, model=DEFAULT_MODEL):
+    """fill_packet, saved to output/runs/<run>/<request id>.json; a failed Claude run is saved as an error."""
+    try:
+        result = fill_packet(request_id, model)
+    except (AgentError, mcp_server.ToolError) as err:
+        result = {"request_id": request_id, "model": model, "error": str(err), "error_kind": "claude",
+                  "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    path = RUNS / run / f"{request_id.split('/')[1]}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    return result
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("request_id", help="e.g. ServiceRequest/c01-mri")
+    ap.add_argument("--model", default=DEFAULT_MODEL)
+    args = ap.parse_args()
+    print(json.dumps(fill_packet(args.request_id, args.model), indent=1))

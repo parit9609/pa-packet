@@ -16,6 +16,12 @@ def days_before(request_day, value):
     return (request_day - d).days if d else None
 
 
+def entered_in_error(resource):
+    """Marked as a mistake: kept in the record's history, but not evidence."""
+    codes = [c.get("code") for c in (resource.get("verificationStatus") or {}).get("coding", [])]
+    return resource.get("status") == "entered-in-error" or "entered-in-error" in codes
+
+
 def name(concept):
     if not concept:
         return None

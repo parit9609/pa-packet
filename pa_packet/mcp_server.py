@@ -14,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from pa_packet.fhir_tools import SEARCHABLE, day, days_before, main_date, note_text, summarize
+from pa_packet.fhir_tools import SEARCHABLE, day, days_before, entered_in_error, main_date, note_text, summarize
 from pa_packet.guardrails import check_answer as guardrail
 
 # 127.0.0.1, not localhost: on Windows localhost tries IPv6 first and each request takes ~2 s
@@ -34,9 +34,10 @@ server = MCPServer("pa-packet", instructions=(
 
 def _get(path_or_url):
     url = path_or_url if path_or_url.startswith("http") else f"{FHIR}/{path_or_url}"
+    # no-cache: HAPI otherwise reuses a search result for up to a minute and misses records just added
+    headers = {"Accept": "application/fhir+json", "Cache-Control": "no-cache"}
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "application/fhir+json"}),
-                                    timeout=60) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as resp:
             return json.load(resp)
     except urllib.error.HTTPError:
         raise  # the server answered; callers decide what a 404 means
@@ -57,18 +58,24 @@ def _read(ref):
         raise
 
 
-def _search(resource_type, patient_ref):
+def _search(resource_type, patient_ref, include_errors=False):
+    """All of the patient's records of one type. Records entered in error are left out unless asked for."""
     found, url = [], f"{resource_type}?{urllib.parse.urlencode({'patient': patient_ref, '_count': 200})}"
     while url:  # follow every page so nothing is silently left out
         bundle = _get(url)
         found += [e["resource"] for e in bundle.get("entry", [])]
         url = next((link["url"] for link in bundle.get("link", []) if link["relation"] == "next"), None)
-    return found
+    return found if include_errors else [r for r in found if not entered_in_error(r)]
+
+
+def is_mri_request(sr):
+    """The policy covers one service: lumbar spine MRI, CPT 72148. Other orders (a therapy referral) are evidence."""
+    return any(c.get("code") == "72148" for c in (sr.get("code") or {}).get("coding", []))
 
 
 def _request(request_id):
     sr = _read(request_id)
-    if not request_id.startswith("ServiceRequest/") or sr is None:
+    if not request_id.startswith("ServiceRequest/") or sr is None or not is_mri_request(sr):
         raise ToolError(f"no MRI request {request_id!r}; IDs look like 'ServiceRequest/c01-mri'")
     return sr, sr["subject"]["reference"], day(sr["authoredOn"])
 
@@ -138,7 +145,8 @@ def read_note(request_id: str, note_id: str) -> dict:
     """The full text of one clinic note, e.g. 'DocumentReference/c01-n2', for the patient on this request."""
     _, patient_ref, request_day = _request(request_id)
     note = _read(note_id)
-    if not note_id.startswith("DocumentReference/") or note is None or _owner(note) != patient_ref:
+    if (not note_id.startswith("DocumentReference/") or note is None or _owner(note) != patient_ref
+            or entered_in_error(note)):
         raise ToolError(f"{note_id!r} is not a note of {patient_ref}")
     s = summarize(note, request_day, {})
     s.pop("preview")
@@ -161,6 +169,8 @@ def check_answer(request_id: str, criterion_id: str, status: str, citations: lis
         existing.add(c)
         if _owner(r) != patient_ref:
             problems.append(f"cited record is not in this patient's records: {c}")
+        elif entered_in_error(r):
+            problems.append(f"cited record was entered in error: {c}")
     problems += guardrail({"status": status, "citations": citations}, existing)
     return {"ok": not problems, "problems": problems}
 

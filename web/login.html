@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · PA-Packet</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/login.js" defer></script>
+</head>
+<body>
+  <main class="login-page">
+    <div class="card login-card">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
+      <h1>Sign in</h1>
+      <p class="muted small">Reviewers only. Accounts are created by an administrator.</p>
+      <form id="login" novalidate>
+        <div class="field">
+          <label for="username">Username</label>
+          <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password" autocomplete="current-password" required>
+        </div>
+        <div id="error" class="alert error" role="alert" hidden></div>
+        <button class="btn primary block" type="submit">Sign in</button>
+      </form>
+      <p class="muted small foot">No account? Ask an admin to add you. The first admin is created on the server with
+        <code>python -m pa_packet.web adduser NAME</code>.</p>
+    </div>
+  </main>
+</body>
+</html>

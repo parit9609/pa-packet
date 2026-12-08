@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PA-Packet: prior-authorization packets with receipts</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap site-nav">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#rules">Rules</a>
+      <a class="btn primary" href="/login">Sign in</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="wrap hero">
+      <div>
+        <span class="eyebrow">Research demo · synthetic patients only</span>
+        <h1>Prior-authorization packets, drafted by Claude, approved by people.</h1>
+        <p class="lede">Before an insurer pays for a lumbar spine MRI, a clinic has to show the patient meets the
+          coverage rules. PA-Packet reads the chart, answers each rule, and cites the exact record behind every
+          answer. A reviewer checks each answer before anything moves.</p>
+        <div class="actions">
+          <a class="btn primary" href="/login">Sign in to review packets</a>
+          <a class="btn" href="#how">See how it works</a>
+        </div>
+      </div>
+
+      <div class="card demo-card" aria-label="Example of a drafted packet">
+        <header><strong>Example draft · MRI lumbar spine</strong><span class="chip meets_criteria">Meets criteria</span></header>
+        <div class="demo-row">
+          <span>Back pain for 6 weeks or more</span><span class="chip met">Met</span>
+          <div class="cites"><span class="cite">Condition/lbp</span><span class="cite">Encounter/visit-1</span></div>
+        </div>
+        <div class="demo-row">
+          <span>6 weeks of treatment first</span><span class="chip met">Met</span>
+          <div class="cites"><span class="cite">Procedure/physical-therapy</span></div>
+        </div>
+        <div class="demo-row">
+          <span>Seen in person in the last 60 days</span><span class="chip met">Met</span>
+          <div class="cites"><span class="cite">Encounter/visit-2</span></div>
+        </div>
+        <div class="demo-row">
+          <span>Red flag that allows imaging sooner</span><span class="chip not_met">Not met</span>
+          <div class="cites"><span class="cite">DocumentReference/note-2</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <p class="muted">Three steps, with a person in charge of the last one.</p>
+        <div class="grid-3">
+          <div class="card">
+            <div class="step-no">1</div>
+            <h3>Claude reads the chart</h3>
+            <p class="muted">Through five read-only tools it reads the coverage policy and one patient's FHIR records.
+              It cannot change a record or send anything.</p>
+          </div>
+          <div class="card">
+            <div class="step-no">2</div>
+            <h3>Every answer has a receipt</h3>
+            <p class="muted">Each "met" or "not met" cites record IDs. Each citation is checked: it must exist and
+              belong to this patient. Missing evidence means "insufficient".</p>
+          </div>
+          <div class="card">
+            <div class="step-no">3</div>
+            <h3>A person decides</h3>
+            <p class="muted">A reviewer opens the cited records, confirms or changes each answer, then approves the
+              packet or sends it back. Every step goes into an audit log.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="rules">
+      <div class="wrap">
+        <h2>The rules it follows</h2>
+        <p class="muted">Built in, checked by code, and measured against 44 hand-labeled test cases.</p>
+        <ol class="rules">
+          <li><strong>Every "met" or "not met" answer cites a record ID.</strong><br><span class="muted">No citation, no answer.</span></li>
+          <li><strong>If the evidence is missing, the answer is "insufficient".</strong><br><span class="muted">It never guesses to fill a gap.</span></li>
+          <li><strong>Nothing is submitted without human approval.</strong><br><span class="muted">This demo does not send anything to an insurer at all.</span></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">Research demo. Not medical or billing advice. Patients are synthetic (Synthea); no real
+      patient data. The coverage rules are a composite of public guidelines, not a real insurer's policy.</div>
+  </footer>
+</body>
+</html>

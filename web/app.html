@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PA-Packet</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#view">Skip to content</a>
+  <header class="app-header">
+    <div class="wrap">
+      <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
+      <nav class="app-nav" aria-label="Main">
+        <a href="#/" data-route="packets">Packets</a>
+        <a href="#/patients" data-route="patients">Patients</a>
+        <a href="#/eval" data-route="eval">Evaluation</a>
+        <a href="#/audit" data-route="audit">Audit log</a>
+        <a href="#/users" data-route="users" data-perm="manage_users" hidden>Users</a>
+      </nav>
+      <div class="user"><a href="#/account" id="who" class="small"></a><button class="btn small" id="signout" type="button">Sign out</button></div>
+    </div>
+  </header>
+  <div class="synthetic-banner" role="note">Synthetic data only. Never enter a real person's information.</div>
+  <main class="wrap" id="view" tabindex="-1"></main>
+</body>
+</html>

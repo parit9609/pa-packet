@@ -1,4 +1,4 @@
-"""Read-only MCP server: lets Claude read the policy and one patient's FHIR records, and check its citations.
+"""Read-only MCP server: lets Claude read a request's policy and one patient's FHIR records, and check its citations.
 
     python -m pa_packet.mcp_server          # stdio; FHIR_BASE_URL defaults to the local HAPI server (127.0.0.1:8080)
 """
@@ -8,25 +8,25 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from pa_packet import policies
 from pa_packet.fhir_tools import SEARCHABLE, day, days_before, entered_in_error, main_date, note_text, summarize
 from pa_packet.guardrails import check_answer as guardrail
 
 # 127.0.0.1, not localhost: on Windows localhost tries IPv6 first and each request takes ~2 s
 FHIR = os.environ.get("FHIR_BASE_URL", "http://127.0.0.1:8080/fhir").rstrip("/")
-POLICY = Path(__file__).resolve().parent.parent / "criteria" / "lumbar_mri_sample.json"
 REF = re.compile(r"^([A-Za-z]+)/([A-Za-z0-9\-.]{1,64})$")  # FHIR id rules; also keeps input out of the URL path
 MAX_RESULTS = 200
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 server = MCPServer("pa-packet", instructions=(
-    "Read-only access to synthetic patient records for prior authorization of a lumbar spine MRI. "
-    "Answer every criterion from get_policy as met, not_met or insufficient, using only what these tools return. "
+    "Read-only access to synthetic patient records for prior authorization of an imaging request. "
+    "Answer every criterion in the request's policy (get_policy) as met, not_met or insufficient, using only what "
+    "these tools return. "
     "Cite record IDs exactly as returned. If the records do not settle a criterion, answer insufficient. "
     "Read a note in full with read_note before citing it. Run check_answer on every answer before reporting it. "
     "These tools cannot submit anything; a person approves every packet."))
@@ -68,16 +68,18 @@ def _search(resource_type, patient_ref, include_errors=False):
     return found if include_errors else [r for r in found if not entered_in_error(r)]
 
 
-def is_mri_request(sr):
-    """The policy covers one service: lumbar spine MRI, CPT 72148. Other orders (a therapy referral) are evidence."""
-    return any(c.get("code") == "72148" for c in (sr.get("code") or {}).get("coding", []))
+def request_policy(sr):
+    """The approved policy for the service ordered (by CPT code), or None: then the order is not a
+    prior-authorization request but evidence, such as a therapy referral."""
+    return next((p for c in (sr.get("code") or {}).get("coding", []) if (p := policies.active(c.get("code")))), None)
 
 
 def _request(request_id):
     sr = _read(request_id)
-    if not request_id.startswith("ServiceRequest/") or sr is None or not is_mri_request(sr):
-        raise ToolError(f"no MRI request {request_id!r}; IDs look like 'ServiceRequest/c01-mri'")
-    return sr, sr["subject"]["reference"], day(sr["authoredOn"])
+    policy = request_policy(sr) if sr and request_id.startswith("ServiceRequest/") else None
+    if policy is None:
+        raise ToolError(f"no prior-authorization request {request_id!r}; IDs look like 'ServiceRequest/c01-mri'")
+    return sr, sr["subject"]["reference"], day(sr["authoredOn"]), policy
 
 
 def _owner(resource):
@@ -93,17 +95,18 @@ def _condition_names(patient_ref):
 
 
 @server.tool(annotations=READ_ONLY)
-def get_policy() -> dict:
-    """The coverage policy: the criteria to answer, what met / not_met / insufficient mean for each, and the
-    approval rule. All day counts in it are counted back from the MRI request date."""
-    return json.loads(POLICY.read_text(encoding="utf-8"))
+def get_policy(request_id: str) -> dict:
+    """The coverage policy for the service on a request, e.g. 'ServiceRequest/c01-mri': the criteria to answer,
+    what met / not_met / insufficient mean for each, and the approval rule. All day counts in it are counted back
+    from the request date."""
+    return _request(request_id)[3]
 
 
 @server.tool(annotations=READ_ONLY)
 def get_request(request_id: str) -> dict:
-    """The MRI order to review, e.g. 'ServiceRequest/c01-mri': its date (the request date every
+    """The order to review, e.g. 'ServiceRequest/c01-mri': its date (the request date every
     days_before_request is counted from), the patient, and how many records of each type the patient has."""
-    sr, patient_ref, request_day = _request(request_id)
+    sr, patient_ref, request_day, _ = _request(request_id)
     patient = _read(patient_ref) or {}
     out = summarize(sr, request_day, _condition_names(patient_ref))
     out |= {"request_date": request_day.isoformat(), "patient": patient_ref,
@@ -122,7 +125,7 @@ def search_records(request_id: str, resource_type: str, within_days: int | None 
     records whose summary contains that text, case ignored (e.g. 'temperature', 'back')."""
     if resource_type not in SEARCHABLE:
         raise ToolError(f"resource_type must be one of {', '.join(SEARCHABLE)}")
-    _, patient_ref, request_day = _request(request_id)
+    _, patient_ref, request_day, _ = _request(request_id)
     names = _condition_names(patient_ref)
     rows = []
     for r in _search(resource_type, patient_ref):
@@ -143,7 +146,7 @@ def search_records(request_id: str, resource_type: str, within_days: int | None 
 @server.tool(annotations=READ_ONLY)
 def read_note(request_id: str, note_id: str) -> dict:
     """The full text of one clinic note, e.g. 'DocumentReference/c01-n2', for the patient on this request."""
-    _, patient_ref, request_day = _request(request_id)
+    _, patient_ref, request_day, _ = _request(request_id)
     note = _read(note_id)
     if (not note_id.startswith("DocumentReference/") or note is None or _owner(note) != patient_ref
             or entered_in_error(note)):
@@ -158,8 +161,8 @@ def check_answer(request_id: str, criterion_id: str, status: str, citations: lis
     """Check one answer before reporting it: the status must be met, not_met or insufficient; met and not_met
     need at least one citation; every cited record must exist and belong to this request's patient.
     Passing does not prove the records support the answer; that is the reviewer's job."""
-    _, patient_ref, _ = _request(request_id)
-    criteria = {c["id"] for c in get_policy()["criteria"]}
+    _, patient_ref, _, policy = _request(request_id)
+    criteria = {c["id"] for c in policy["criteria"]}
     problems = [] if criterion_id in criteria else [f"unknown criterion: {criterion_id}"]
     existing = set()
     for c in citations:

@@ -30,7 +30,8 @@ class LiveChartTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from pa_packet import web
         self.web, tmp = web, Path(tempfile.mkdtemp())
-        for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs")):
+        for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs"),
+                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json")):
             p.start()
             self.addCleanup(p.stop)
         web.init_db()
@@ -68,7 +69,9 @@ class LiveChartTests(unittest.TestCase):
         visit = self.add(pid, "Encounter", {"date": "2026-11-21", "kind": "symptom_visit", "reason": lbp})
         note = self.add(pid, "DocumentReference", {"date": "2026-11-21", "encounter": visit,
                                                    "text": "Low back pain since September."})
-        req = self.add(pid, "ServiceRequest", {"service": "mri_lumbar", "date": "2026-12-01", "reason": lbp})
+        req = self.add(pid, "ServiceRequest", {"service": "72148", "date": "2026-12-01", "reason": lbp})
+        knee = self.add(pid, "ServiceRequest", {"service": "73721", "date": "2026-12-01"})
+        self.assertEqual((mcp_server.get_policy(req)["cpt"], mcp_server.get_policy(knee)["cpt"]), ("72148", "73721"))
         bad = self.client.post(f"/api/patients/{pid}/records", json={"type": "Procedure", "form": {
             "code": "physical_therapy", "start": "2026-09-22", "reason": "Condition/someone-else"}})
         self.assertEqual(bad.status_code, 400)
@@ -79,6 +82,7 @@ class LiveChartTests(unittest.TestCase):
 
         packets = {p["id"]: p for p in self.client.get("/api/packets").json()["packets"]}
         self.assertEqual(packets[req.split("/")[1]]["status"], "no_draft")
+        self.assertEqual(packets[knee.split("/")[1]]["cpt"], "73721")
         found = mcp_server.search_records(req, "Procedure")["records"]
         self.assertEqual([r["id"] for r in found], [pt])
 
@@ -90,11 +94,27 @@ class LiveChartTests(unittest.TestCase):
         self.assertTrue(any("entered in error" in p for p in problems), problems)
         chart = self.client.get(f"/api/patients/{pid}").json()
         self.assertEqual([r["removed"] for r in chart["sections"]["Procedure"]], [True])
-        self.assertEqual(len(chart["requests"]), 1)
+        self.assertEqual(len(chart["requests"]), 2)
         self.assertEqual(self.client.post(f"/api/patients/{pid}/records/{pt}", json={"form": {}}).status_code, 400)
 
+        # a test case: labels are checked against the real records, and the chart is locked while it exists
+        labels = {"pain_duration": {"status": "met", "citations": [lbp]}, "conservative_care": {"status": "insufficient"},
+                  "recent_evaluation": {"status": "met", "citations": [visit]}, "red_flag": {"status": "insufficient"}}
+        bad = labels | {"conservative_care": {"status": "met", "citations": [pt]}}  # entered in error above
+        label = lambda expected: self.client.post(f"/api/packets/{req.split('/')[1]}/test-case",
+                                                  json={"summary": "PT removed", "expected": expected})
+        self.assertEqual(label(labels).status_code, 403)  # staff do not label test cases
+        self.web.query("UPDATE users SET role = 'admin' WHERE username = 'sam'")  # the role is read on every request
+        self.assertIn("entered in error", label(bad).json()["error"])
+        self.assertEqual(label(labels).status_code, 200)
+        self.assertTrue(self.client.get(f"/api/patients/{pid}").json()["patient"]["locked"])
+        self.assertEqual(self.client.post(f"/api/patients/{pid}/records", json={"type": "Condition", "form": {}}).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/packets/{req.split('/')[1]}").json()["test_case"]["summary"], "PT removed")
+        self.post(f"/api/packets/{req.split('/')[1]}/test-case/remove", {})
+        self.assertFalse(self.client.get(f"/api/patients/{pid}").json()["patient"]["locked"])
+
         actions = [e["action"] for e in self.web.query("SELECT action FROM audit")]
-        for a in ("create_patient", "add_record", "create_request", "edit_record", "remove_record"):
+        for a in ("create_patient", "add_record", "create_request", "edit_record", "remove_record", "label_test_case"):
             self.assertIn(a, actions)
         removal = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'remove_record'")[0]["detail"])
         self.assertEqual(removal["reason"], "wrong patient")

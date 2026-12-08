@@ -1,4 +1,5 @@
 {
+  "cpt": "72148",
   "service": "MRI lumbar spine without contrast (CPT 72148)",
   "note": "Composite of the public guidelines in sources, simplified for development. Not any payer's actual policy. All dates are counted back from the MRI request date.",
   "sources": [

@@ -39,8 +39,9 @@ hand-written answer against the real record IDs, and loads the bundles. Case-to-
 `output/cases/manifest.json`.
 
 ## Let Claude read the records (MCP server)
-A read-only server with 5 tools: `get_policy`, `get_request`, `search_records`, `read_note`, and
-`check_answer` (rejects a citation that does not exist or belongs to another patient). It cannot write
+A read-only server with 5 tools: `get_policy` (the approved rules for a request's service, found by
+its CPT code), `get_request`, `search_records`, `read_note`, and `check_answer` (rejects a citation that
+does not exist or belongs to another patient). It cannot write
 or submit anything. Claude runs on your Claude plan, so no API key is needed.
 
     python -m venv .venv
@@ -87,9 +88,9 @@ Roles, checked by the server on every request:
 
 | Role | Can |
 |---|---|
-| admin | everything, including the Users page |
+| admin | everything, including the Users page and approving coverage policies |
 | staff | add patients, chart records and requests; ask Claude to draft |
-| reviewer | ask Claude to draft; review answers; approve or send back |
+| reviewer | ask Claude to draft; review answers; approve or send back; edit policy drafts; mark test cases; run the evaluation |
 | viewer | read only |
 
 - Admins add users on the Users page. The new user gets a temporary password and must choose their
@@ -97,13 +98,45 @@ Roles, checked by the server on every request:
 - Chart records: pick from a short list of verified codes or type a name. Dates cannot be in the
   future. An edit saves a new version of the record (the FHIR server keeps the old one). Remove marks
   a record "entered in error" with a reason: it stays in the history, but Claude no longer sees it.
-- The 44 test-case patients are locked, so the evaluation stays valid.
-- A packet cannot be approved if the chart changed after Claude drafted it; ask Claude to redraft.
+- Test-case patients are locked (the 44 from the file and any marked in the app), so the evaluation
+  stays valid.
+- A packet cannot be approved if the chart changed after Claude drafted it, or if a newer version of
+  the policy was approved since; ask Claude to redraft.
   Claude drafts one packet at a time, in order.
 - When the person approving also entered that patient's chart, the audit log says so.
 - Synthetic data only: the app asks you to confirm every new patient is made up.
 
 It needs the FHIR server running. Accounts, sessions and the audit log live in `output/app.db`.
+
+## Coverage policies (Phase 2)
+The Policies page lists one policy per service, chosen by the request's CPT code. Two are shipped:
+lumbar spine MRI (72148) and knee MRI (73721, from HealthHelp's 2025 MRI Extremities guideline and the
+AoMRC knee MRI guidance). A policy has its sources, its criteria (the question, and when the answer is
+met, not met or insufficient) and an approval rule such as `xray is met AND (exam_findings is met OR
+conservative_care is met)`.
+
+- Every change is a new numbered version. A draft is never given to Claude; an admin approves it.
+  Old versions stay readable, and each packet shows the version it was judged under.
+- Reviewers and admins can edit drafts. When the person approving also wrote the draft, the audit log
+  says so.
+- **Draft from policy text:** paste an insurer's or a guideline's text and Claude proposes criteria.
+  It must copy, word for word, the sentence each criterion comes from; the server checks every quote
+  against the pasted text and flags the ones it cannot find. Nothing is saved until a person edits the
+  draft and saves it, and nothing is used until an admin approves it.
+- Versions live in `output/policies/<cpt>/v<n>.json`. The files in `criteria/` are copied in once as
+  version 1; later changes are made in the app.
+
+## Test cases, evaluation and PDF (Phase 3)
+- **Mark a test case:** on a packet's page, enter the correct answer and the records that prove it for
+  every criterion. Each citation is checked against the chart, and the patient's chart is locked while
+  the test case exists. Saved in `output/test_cases.json`.
+- **Run the evaluation:** the Evaluation page runs Claude on all test cases, only the app's, or only
+  the 44 from the file, shows progress, can stop a run, and lists every run's score and wrong answers.
+  `scripts/run_eval.py` runs the same thing from the terminal. Drafts made from a packet's own page are
+  kept; evaluation drafts do not replace them.
+- **Print or save as PDF:** the link on a packet's page opens a print view (patient, request, policy
+  version, every answer with its evidence, the decision and the audit trail). Use the browser's Print
+  and pick "Save as PDF".
 
 ## Plan
 - [ ] Week 1: read 3 payer policies, talk to 2 billing people, write a one-page brief ([brief](docs/week1_brief.md) done; interviews still to do)
@@ -115,14 +148,17 @@ It needs the FHIR server running. Accounts, sessions and the audit log live in `
 - [x] Week 7: fix the top 3 failures (none to fix: 352/352 over two runs; the test set needs harder cases, see [results](docs/eval_results.md))
 - [x] Week 8: review screen and audit log
 - [x] Phase 1: patients, charts, requests, users and roles, all in the app
+- [x] Phase 2: coverage policies in the app, with versions and approval; knee MRI as a second service
+- [x] Phase 3: test cases and the evaluation in the app; print or save a packet as PDF
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
 ## Layout
 - `pa_packet/` code
-- `criteria/` coverage rules as JSON (a composite of public guidelines, not a real payer policy)
+- `criteria/` the shipped coverage rules as JSON (composites of public guidelines, not a real payer policy)
 - `eval/` hand-labeled test cases
 - `scripts/` builds and loads the test patients, checks the MCP server, runs the eval
 - `web/` the app's pages
 - `docs/` research notes
 - `tests/` tests
+- `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`

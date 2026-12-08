@@ -5,7 +5,8 @@ import copy
 from datetime import date
 
 SCT, RX, LOINC = "http://snomed.info/sct", "http://www.nlm.nih.gov/research/umls/rxnorm", "http://loinc.org"
-CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07
+CPT = "http://www.ama-assn.org/go/cpt"
+CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07; the knee codes on 2026-12-08
     "low_back_pain": (SCT, "279039007", "Low back pain"),
     "sciatica": (SCT, "23056005", "Sciatica"),
     "urinary_incontinence": (SCT, "165232002", "Urinary incontinence"),
@@ -16,8 +17,12 @@ CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07
     "knee_pain": (SCT, "30989003", "Knee pain"),
     "ankle_sprain": (SCT, "44465007", "Sprain of ankle"),
     "fever": (SCT, "386661006", "Fever"),
+    "meniscus_tear": (SCT, "239720000", "Tear of meniscus of knee"),
+    "acl_injury": (SCT, "444470001", "Injury of anterior cruciate ligament"),
+    "knee_oa": (SCT, "239873007", "Osteoarthritis of knee"),
     "physical_therapy": (SCT, "91251008", "Physical therapy procedure"),
     "exercise_therapy": (SCT, "229065009", "Exercise therapy"),
+    "knee_xray": (SCT, "74016001", "Radiologic examination of knee"),
     "symptom_visit": (SCT, "185345009", "Encounter for symptom"),
     "general_exam": (SCT, "162673000", "General examination of patient"),
     "ibuprofen": (RX, "197806", "ibuprofen 600 MG Oral Tablet"),
@@ -28,7 +33,7 @@ CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07
     "heart_rate": (LOINC, "8867-4", "Heart rate"),
     "body_weight": (LOINC, "29463-7", "Body weight"),
     "progress_note": (LOINC, "11506-3", "Progress note"),
-    "mri_lumbar": ("http://www.ama-assn.org/go/cpt", "72148", "MRI lumbar spine without contrast"),
+    "mri_lumbar": (CPT, "72148", "MRI lumbar spine without contrast"),  # used by scripts/build_cases.py
 }
 DOSE = {"ibuprofen": "600 mg by mouth three times a day with food",
         "naproxen": "500 mg by mouth twice a day with food",
@@ -37,13 +42,12 @@ DOSE = {"ibuprofen": "600 mg by mouth three times a day with food",
 UNITS = {"body_temp": ("Cel", 30, 45), "heart_rate": ("/min", 20, 250), "body_weight": ("kg", 1, 400)}
 CHOICES = {
     "Condition": ["low_back_pain", "sciatica", "urinary_incontinence", "foot_drop", "colon_cancer", "lung_cancer",
-                  "osteoporosis", "knee_pain", "ankle_sprain", "fever"],
+                  "osteoporosis", "knee_pain", "meniscus_tear", "acl_injury", "knee_oa", "ankle_sprain", "fever"],
     "Encounter": ["symptom_visit", "general_exam"],
     "MedicationRequest": ["ibuprofen", "naproxen", "acetaminophen", "cyclobenzaprine"],
-    "Procedure": ["physical_therapy", "exercise_therapy"],
+    "Procedure": ["physical_therapy", "exercise_therapy", "knee_xray"],
     "Observation": ["body_temp", "heart_rate", "body_weight"],
-    "ServiceRequest": ["mri_lumbar"],  # Phase 2 adds services, each with its own policy
-}
+}  # ServiceRequest: the services with an approved policy, passed to build
 FREE_TEXT = ("Condition", "MedicationRequest", "Procedure")  # types that also accept "other" with a typed name
 PREFIX = {"Condition": "cond", "Encounter": "enc", "MedicationRequest": "med", "Procedure": "proc",
           "Observation": "obs", "DocumentReference": "note", "ServiceRequest": "r", "Patient": "p"}
@@ -124,9 +128,9 @@ def _not_before(later, earlier, later_label, earlier_label):
         raise FormError(f"{later_label} cannot be before {earlier_label.lower()}.")
 
 
-def build(rtype, rid, patient_ref, form, today, own):
+def build(rtype, rid, patient_ref, form, today, own, services=None):
     """A new version of record rid from a chart form. own: {"Condition": refs, "Encounter": refs} of the patient,
-    for reasons and visits."""
+    for reasons and visits. services: {cpt: name} that a request may order."""
     base = {"resourceType": rtype, "id": rid, "meta": {"tag": [TAG]}, "subject": {"reference": patient_ref}}
     conditions, encounters = own.get("Condition", set()), own.get("Encounter", set())
     if rtype == "Condition":
@@ -193,12 +197,12 @@ def build(rtype, rid, patient_ref, form, today, own):
         if visit := _ref(form, "encounter", encounters, "Visit"):
             r["context"] = {"encounter": [visit]}
     elif rtype == "ServiceRequest":
-        r = base | {"status": "active", "intent": "order", "code": cc(_choice(form, "service", "Service", CHOICES[rtype])),
+        cpt = _choice(form, "service", "Service", services or {})
+        r = base | {"status": "active", "intent": "order",
+                    "code": {"coding": [{"system": CPT, "code": cpt, "display": services[cpt]}], "text": services[cpt]},
                     "authoredOn": _date(form, "date", "Request date", today)}
         if reason := _ref(form, "reason", conditions, "Reason"):
             r["reasonReference"] = [reason]
-        else:
-            r["reasonCode"] = [{"text": "Low back pain"}]
     else:
         raise FormError(f"{rtype} records cannot be added in the app.")
     return r
@@ -245,7 +249,8 @@ def to_form(r):
                 .get("reference", ""), "text": "\n".join(base64.b64decode(c["attachment"]["data"]).decode()
                                                          for c in r.get("content", []) if c["attachment"].get("data"))}
     elif t == "ServiceRequest":
-        form = {"service": _key(concept), "date": r.get("authoredOn", "")[:10], "reason": ref("reasonReference")}
+        form = {"service": (concept or {}).get("coding", [{}])[0].get("code"), "date": r.get("authoredOn", "")[:10],
+                "reason": ref("reasonReference")}
     return form
 
 

@@ -1,0 +1,42 @@
+{
+  "cpt": "73721",
+  "service": "MRI knee without contrast (CPT 73721)",
+  "note": "Composite of the public guidelines in sources, simplified for development. Not any payer's actual policy. Covers knee pain with a suspected ligament, meniscus or kneecap injury; infection, fracture, tumor and joint-replacement indications are left out. CPT 73721 is used for any joint of the leg; this sample covers the knee only. All dates are counted back from the MRI request date.",
+  "sources": [
+    {"name": "HealthHelp, 2025 Magnetic Resonance Imaging (MRI) Extremities, MRI-EXT-HH (last review 2025-02-06): knee indications (item 5), pain in an extremity (item 7), definition of conservative management", "url": "https://www.healthhelp.com/wp-content/uploads/MRI-Ext-HH.pdf"},
+    {"name": "Academy of Medical Royal Colleges, Evidence-Based Interventions: Knee MRI for suspected meniscal tears (published 2020-01, last reviewed 2024-09)", "url": "https://ebi.aomrc.org.uk/interventions/knee-mri-for-suspected-meniscal-tears/"}
+  ],
+  "approve_if": "xray is met AND (exam_findings is met OR conservative_care is met)",
+  "criteria": [
+    {
+      "id": "xray",
+      "question": "Were plain X-rays of the knee taken within 60 days before the request?",
+      "met": "A knee X-ray 0 to 60 days before the request.",
+      "not_met": "Knee X-rays are documented, but none 0 to 60 days before the request.",
+      "insufficient": "No knee X-ray is documented."
+    },
+    {
+      "id": "exam_findings",
+      "question": "Does a clinician's knee exam for the current problem show a sign of a ligament, meniscus or kneecap injury, or a locked knee?",
+      "findings": [
+        "Suspected anterior cruciate ligament (ACL) injury with a positive anterior drawer, Lachman or pivot shift test",
+        "Suspected tear of a collateral ligament or the posterior cruciate ligament with an abnormal or inconclusive valgus stress, varus stress, posterior drawer or posterior sag test",
+        "Suspected meniscal tear with an abnormal or inconclusive McMurray, Apley or Thessaly test",
+        "Suspected or known kneecap (patellar) dislocation with an abnormal or inconclusive apprehension test or X-ray",
+        "Acute knee injury with an exam limited by pain and swelling, and inability to stand, an audible pop at the time of injury, a very swollen joint, or a large effusion on X-ray",
+        "A locked knee, or locking or catching after a significant acute knee injury"
+      ],
+      "met": "Any of the findings is documented for the current knee problem.",
+      "not_met": "A clinician documented a knee exam for the current problem with these tests negative, and nothing in the records shows any of the findings.",
+      "insufficient": "None of the findings and no knee exam with these tests is documented for the current problem."
+    },
+    {
+      "id": "conservative_care",
+      "question": "Has the patient had at least 4 weeks of active treatment for the current knee problem within the 6 months (182 days) before the request, without improvement?",
+      "counts": "Active treatment: physical therapy with a licensed physical therapist, osteopathic manipulative treatment or chiropractic care. Passive treatment alone (a brace, ice or heat, injections, NSAIDs or other medicines, acupuncture) does not count. Treatment for another problem does not count.",
+      "met": "Active treatment for the current knee problem lasted at least 28 days, at least part of it within the 182 days before the request, and the records say symptoms persisted or got worse; or symptoms got worse during a current course of active treatment.",
+      "not_met": "Active treatment for the current knee problem is documented but lasted under 28 days without symptoms getting worse, ended more than 182 days before the request, or the records say symptoms improved.",
+      "insufficient": "No active treatment for the current knee problem is documented, or it is documented without saying how the symptoms responded."
+    }
+  ]
+}

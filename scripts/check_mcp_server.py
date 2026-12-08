@@ -34,7 +34,7 @@ async def call(client, tool, **args):
 async def main():
     async with Client(mcp_server.server) as c:
         print("tools:", sorted(t.name for t in (await c.list_tools()).tools))
-        check(len((await call(c, "get_policy"))["criteria"]) == 4, "policy criteria")
+        check(len((await call(c, "get_policy", request_id="ServiceRequest/c01-mri"))["criteria"]) == 4, "policy criteria")
         n_records = n_answers = 0
         for case in spec["cases"]:
             cid, req = case["id"], f"ServiceRequest/{case['id']}-mri"
@@ -85,7 +85,8 @@ async def main():
             print(f"caught {label}: {res.get('problems')}")
         for label, tool, args in [
             ("other patient's note", "read_note", dict(request_id="ServiceRequest/c01-mri", note_id="DocumentReference/c02-n2")),
-            ("not an MRI request", "get_request", dict(request_id="Condition/c01-lbp")),
+            ("not a request", "get_request", dict(request_id="Condition/c01-lbp")),
+            ("a referral, not a prior-auth request", "get_policy", dict(request_id="ServiceRequest/c30-ptref")),
             ("type not allowed", "search_records", dict(request_id="ServiceRequest/c01-mri", resource_type="Claim")),
             ("injection-shaped id", "get_request", dict(request_id="ServiceRequest/../Patient")),
         ]:

@@ -6,6 +6,7 @@ const view = document.getElementById("view");
 let ME = null;
 let OPTIONS = null;
 let pollTimer = null;
+let PENDING_POLICY = null; // Claude's reading of pasted policy text, waiting for the editor
 
 const LABEL = {
   met: "Met", not_met: "Not met", insufficient: "Insufficient",
@@ -13,6 +14,7 @@ const LABEL = {
   approved: "Approved", sent_back: "Sent back", in_review: "In review", not_reviewed: "Not reviewed", no_draft: "No draft yet",
   active: "Still taking", completed: "Finished", stopped: "Stopped early",
   admin: "Admin", staff: "Staff", reviewer: "Reviewer", viewer: "Viewer",
+  draft: "Draft", discarded: "Discarded",
 };
 const ACTION = {
   login: "Signed in", login_failed: "Failed sign-in", logout: "Signed out", account_saved: "Account saved (command line)",
@@ -22,7 +24,11 @@ const ACTION = {
   edit_record: "Edited a record", remove_record: "Removed a record (entered in error)", create_request: "Created a request",
   open_case: "Opened packet", open_packet: "Opened packet", run_agent: "Asked Claude to draft",
   agent_finished: "Claude finished drafting", review_answer: "Reviewed an answer", approve_packet: "Approved packet",
-  send_back_packet: "Sent packet back",
+  send_back_packet: "Sent packet back", print_packet: "Printed or saved the packet as PDF",
+  save_policy_draft: "Saved a policy draft", approve_policy: "Approved a policy version", discard_policy: "Discarded a policy draft",
+  policy_from_text: "Asked Claude to draft rules from policy text", label_test_case: "Labelled a test case",
+  remove_test_case: "Removed a test case", eval_started: "Started an evaluation run", eval_stopped: "Stopped an evaluation run",
+  eval_finished: "Evaluation run finished",
 };
 const RECORD_TYPES = ["Condition", "Encounter", "MedicationRequest", "Procedure", "Observation", "DocumentReference",
   "ServiceRequest", "FamilyMemberHistory"];
@@ -84,12 +90,20 @@ function describe(e) {
     case "role_changed": return `${d.user}: ${LABEL[d.from]} → ${LABEL[d.to]}`;
     case "user_disabled": case "user_enabled": case "password_reset": return d.user;
     case "login_failed": return d.reason || "";
+    case "save_policy_draft": case "approve_policy": case "discard_policy":
+      return `${d.service} · version ${d.version}` + (d.self_approved ? " · the approver also wrote this version" : "");
+    case "policy_from_text": return `${d.chars} characters from “${d.source}” · ${d.quotes_found} of ${d.criteria} quotes found word for word`;
+    case "label_test_case": return `${d.summary} · ` + Object.entries(d.labels || {}).map(([k, v]) => `${k}: ${LABEL[v]}`).join(", ");
+    case "eval_started": return `${d.run}: ${d.cases} test cases (${d.which}) with ${d.model}`;
+    case "eval_stopped": return d.run;
+    case "eval_finished": return d.error ? `${d.run} failed: ${d.error}` : `${d.run}: ${d.scored} scored, ${d.not_scored} not scored · ` +
+      `${pct(d.accuracy)} of answers right${d.stopped ? " · stopped early" : ""}`;
     default: return "";
   }
 }
 
 // A modal form. fields: [{name, label, kind, options, required, help, default, showIf, step}]
-function formDialog({ title, intro, fields, values = {}, submit = "Save", onSubmit, onChange }) {
+function formDialog({ title, intro, fields, values = {}, submit = "Save", busy, onSubmit, onChange }) {
   const dlg = h("dialog", { class: "dialog", "aria-labelledby": "dlg-title" });
   const err = h("div", { class: "alert error", role: "alert", hidden: true });
   const inputs = {};
@@ -120,11 +134,12 @@ function formDialog({ title, intro, fields, values = {}, submit = "Save", onSubm
     onsubmit: async (e) => {
       e.preventDefault();
       save.disabled = true;
+      if (busy) save.replaceChildren(h("span", { class: "spinner" }), ` ${busy}`);
       err.hidden = true;
       try {
         await onSubmit(current());
         dlg.close();
-      } catch (x) { err.textContent = x.message; err.hidden = false; save.disabled = false; }
+      } catch (x) { err.textContent = x.message; err.hidden = false; save.disabled = false; save.textContent = submit; }
     },
   }, h("h2", { id: "dlg-title" }, title), intro ? h("p", { class: "muted small" }, intro) : null,
   fields.map((f) => rows[f.name]), err,
@@ -160,25 +175,28 @@ async function showPackets() {
   const status = h("select", { "aria-label": "Review status" }, [["", "All review states"], ["no_draft", "No draft yet"],
     ["not_reviewed", "Not reviewed"], ["in_review", "In review"], ["approved", "Approved"], ["sent_back", "Sent back"]]
     .map(([v, l]) => h("option", { value: v }, l)));
-  const kind = h("select", { "aria-label": "Kind" }, [["", "All packets"], ["new", "Created in the app"], ["test", "Test cases"]]
+  const kind = h("select", { "aria-label": "Kind" }, [["", "All packets"], ["new", "Not test cases"], ["test", "Test cases"]]
+    .map(([v, l]) => h("option", { value: v }, l)));
+  const service = h("select", { "aria-label": "Service" }, [["", "All services"], ...OPTIONS.services]
     .map(([v, l]) => h("option", { value: v }, l)));
   const tbody = h("tbody", {});
   const render = () => {
     const q = search.value.trim().toLowerCase();
     const rows = packets.filter((p) => (!status.value || p.status === status.value)
-      && (!kind.value || (kind.value === "test") === p.test_case)
+      && (!kind.value || (kind.value === "test") === p.test_case) && (!service.value || p.cpt === service.value)
       && (!q || p.id.toLowerCase().includes(q) || (p.patient.name || "").toLowerCase().includes(q)));
     tbody.replaceChildren(...rows.map((p) => h("tr", { class: "clickable", onclick: () => { location.hash = `#/packet/${p.id}`; } },
       h("td", {}, h("a", { href: `#/packet/${p.id}`, class: "mono" }, p.id), p.test_case ? h("div", { class: "muted small" }, "test case") : null),
       h("td", {}, p.patient.name, h("div", { class: "muted small" }, `${p.patient.gender || ""} · born ${p.patient.birth_date || "?"}`)),
+      h("td", { class: "small" }, p.service),
       h("td", { class: "small" }, p.date),
       h("td", {}, draftChip(p)),
       h("td", {}, !p.draft_decision ? "–" : p.citation_problems
         ? chip("not_met", `${p.citation_problems} problem${p.citation_problems > 1 ? "s" : ""}`) : chip("met", "All verified")),
       h("td", {}, chip(p.status)))));
-    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 6, class: "muted" }, "No packets match.")));
+    if (!rows.length) tbody.append(h("tr", {}, h("td", { colspan: 7, class: "muted" }, "No packets match.")));
   };
-  for (const el of [search, status, kind]) el.addEventListener("input", render);
+  for (const el of [search, status, kind, service]) el.addEventListener("input", render);
   render();
   view.replaceChildren(
     head("Prior-authorization packets", `${packets.length} packets · create new ones from a patient's chart`,
@@ -186,9 +204,9 @@ async function showPackets() {
     h("div", { class: "stats" },
       stat("Drafted by Claude", `${packets.length - count("no_draft")}/${packets.length}`),
       stat("Waiting for review", count("not_reviewed", "in_review")), stat("Approved", count("approved")), stat("Sent back", count("sent_back"))),
-    h("div", { class: "toolbar" }, search, status, kind),
+    h("div", { class: "toolbar" }, search, service, status, kind),
     h("div", { class: "card table-card" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Request", "Patient", "Requested", "Claude's draft", "Citation check", "Review"]
+      h("thead", {}, h("tr", {}, ["Request", "Patient", "Service", "Requested", "Claude's draft", "Citation check", "Review"]
         .map((t) => h("th", { scope: "col" }, t)))), tbody)));
 }
 
@@ -207,11 +225,17 @@ function recordDetails(rec) {
       rec.text ? h("p", { class: "note-text" }, rec.text) : null));
 }
 
+const list = (items) => h("ul", { class: "plain-list" }, items.map((i) => h("li", {}, i)));
+const ruleRows = (c) => [
+  c.counts ? ["What counts", c.counts] : null,
+  c.red_flags ? ["Red flags", list(c.red_flags)] : null,
+  c.findings ? ["Findings that count", list(c.findings)] : null,
+  ["Met", c.met], ["Not met", c.not_met], ["Insufficient", c.insufficient],
+  c.source_quote ? ["From the source", `“${c.source_quote}”`] : null].filter(Boolean);
+const ruleList = (c) => h("dl", { class: "rule-list" }, ruleRows(c).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+
 function rulesDetail(c) {
-  const extra = c.counts ? [["What counts as treatment", c.counts]] : c.red_flags ? [["Red flags", c.red_flags.join("; ")]] : [];
-  return h("details", { class: "rules-detail" }, h("summary", {}, "What the policy counts as met, not met, insufficient"),
-    h("dl", {}, [...extra, ["Met", c.met], ["Not met", c.not_met], ["Insufficient", c.insufficient]]
-      .map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
+  return h("details", { class: "rules-detail" }, h("summary", {}, "What the policy counts as met, not met, insufficient"), ruleList(c));
 }
 
 function reviewBlock(c, answer, reviewed, ctx) {
@@ -349,6 +373,48 @@ function recordsBrowser(id) {
     h("form", { class: "toolbar", onsubmit: load }, type, contains, h("button", { class: "btn small", type: "submit" }, "Show")), out);
 }
 
+const splitIds = (text) => text.split(/[\s,]+/).filter(Boolean);
+
+function testCaseCard(d) {
+  const tc = d.test_case;
+  const crit = d.policy.criteria;
+  const policyMoved = d.policy.version !== d.current_policy_version;
+  const label = () => formDialog({
+    title: tc ? "Change the test-case labels" : "Make this packet a test case",
+    intro: "Give the correct answer to each question and the records that show it. The evaluation scores Claude against these labels. The patient's chart is locked while the test case exists.",
+    fields: [{ name: "summary", label: "What this case tests (one line)", required: true },
+      ...crit.flatMap((c) => [
+        { name: `${c.id}__status`, label: `${c.id}: correct answer`, kind: "select", required: true,
+          options: [["", "Choose"], ["met", "Met"], ["not_met", "Not met"], ["insufficient", "Insufficient"]] },
+        { name: `${c.id}__cites`, label: `${c.id}: records that show it`,
+          help: "Record IDs separated by commas, like Condition/abc. Needed for met and not met." }])],
+    values: Object.fromEntries([["summary", tc?.summary || ""], ...crit.flatMap((c) => [
+      [`${c.id}__status`, tc?.expected[c.id]?.status || d.review.answers[c.id]?.status || ""],
+      [`${c.id}__cites`, (tc?.expected[c.id]?.citations || d.draft?.answers?.[c.id]?.citations || []).join(", ")]])]),
+    submit: tc ? "Save labels" : "Make test case",
+    onSubmit: async (v) => {
+      await api(`/api/packets/${d.id}/test-case`, { summary: v.summary, expected: Object.fromEntries(crit.map((c) =>
+        [c.id, { status: v[`${c.id}__status`], citations: splitIds(v[`${c.id}__cites`]) }])) });
+      await showPacket(d.id);
+    },
+  });
+  const remove = async () => {
+    if (!confirm("Remove this test case? Its labels stay in the audit log and the chart is unlocked.")) return;
+    try { await api(`/api/packets/${d.id}/test-case/remove`, {}); await showPacket(d.id); } catch (x) { alert(x.message); }
+  };
+  const canLabel = can("review") && !d.removed && (!tc || tc.source === "app");
+  return h("section", { class: "card" }, h("h2", {}, "Test case"),
+    tc ? [h("p", { class: "small" }, tc.summary),
+      h("dl", { class: "facts" }, crit.map((c) => [h("dt", { class: "mono" }, c.id), h("dd", {}, chip(tc.expected[c.id]?.status),
+        h("div", { class: "mono small" }, (tc.expected[c.id]?.citations || []).join(", ")))])),
+      h("p", { class: "muted small" }, tc.source === "app" ? `Labelled by ${tc.labeled_by} · ${when(tc.labeled_at)}` : "From eval/cases.json (change it there).")]
+      : h("p", { class: "muted small" }, "Not a test case."),
+    canLabel && policyMoved ? h("p", { class: "muted small" }, "Ask Claude to redraft under the current policy before labelling.") : null,
+    canLabel && !policyMoved ? h("div", { class: "toolbar" },
+      h("button", { class: "btn small", type: "button", onclick: label }, tc ? "Change labels" : "Make this a test case"),
+      tc ? h("button", { class: "btn small danger", type: "button", onclick: remove }, "Remove") : null) : null);
+}
+
 function packetSide(d) {
   const counts = Object.entries(d.request.record_counts || {}).filter(([, n]) => n).map(([t, n]) => `${n} ${t}`).join(", ");
   const draft = d.draft;
@@ -357,6 +423,11 @@ function packetSide(d) {
       ["Patient", d.patient.name], ["Sex", d.patient.gender], ["Born", d.patient.birth_date], ["Order", d.request.name],
       ["Requested", d.request.authored], ["Status", d.request.status], ["Records", counts]]),
     h("a", { href: `#/patient/${d.patient.id}`, class: "small" }, "Open the patient's chart →")),
+    h("section", { class: "card" }, h("h2", {}, "Policy"), facts([["Service", d.policy.service],
+      ["Version", d.policy.version === d.current_policy_version ? `${d.policy.version} (in force)`
+        : `${d.policy.version} (version ${d.current_policy_version} is now in force)`]]),
+    h("a", { href: `#/policy/${d.policy.cpt}/${d.policy.version}`, class: "small" }, "Read the rules →")),
+    testCaseCard(d),
     h("section", { class: "card" }, h("h2", {}, "Draft"),
       draft && !draft.error ? facts([["By", `Claude (${draft.model})`], ["Run", draft.run], ["Created", when(draft.created)],
         ["Turns", draft.turns], ["Took", draft.seconds != null ? `${draft.seconds} s` : null]])
@@ -384,8 +455,7 @@ async function showPacket(id, opened = false) {
         : ` Waiting for Claude: ${d.queue.ahead} packet${d.queue.ahead === 1 ? "" : "s"} ahead. This page updates by itself.`));
   }
   if (d.stale && !d.review.decision) {
-    main.append(h("div", { class: "alert warn" }, h("strong", {}, "The chart changed after Claude drafted this packet. "),
-      "Ask Claude to redraft before approving."));
+    main.append(h("div", { class: "alert warn" }, h("strong", {}, `${d.stale} `), "Ask Claude to redraft before approving."));
   }
   if (!d.draft) {
     main.append(h("div", { class: "card empty" }, h("p", {}, "Claude has not drafted this packet yet."), draftButton(d)));
@@ -401,7 +471,9 @@ async function showPacket(id, opened = false) {
       h("a", { href: "#/", class: "small" }, "← All packets"),
       h("h1", { tabindex: -1 }, `${d.patient.name} · ${d.request.name}`),
       h("p", { class: "muted" }, `${d.request.id} · request date ${d.request.request_date}`)),
-    d.draft?.decision ? h("div", {}, h("span", { class: "muted small" }, "Claude's draft: "), chip(d.draft.decision)) : null),
+    h("div", { class: "toolbar" },
+      d.draft?.decision ? h("div", {}, h("span", { class: "muted small" }, "Claude's draft: "), chip(d.draft.decision)) : null,
+      h("a", { class: "btn small", href: `#/print/${id}` }, "Print or save as PDF"))),
     h("div", { class: "case-layout" }, main, packetSide(d)));
   if (d.queue) pollTimer = setTimeout(() => showPacket(id).catch(() => {}), 4000);
 }
@@ -518,7 +590,8 @@ async function showPatient(pid) {
   const newRequest = () => formDialog({
     title: "New prior-authorization request", submit: "Create request",
     fields: [
-      { name: "service", label: "Service", kind: "select", options: OPTIONS.choices.ServiceRequest, required: true },
+      { name: "service", label: "Service", kind: "select", options: OPTIONS.services, required: true,
+        help: "Services with an approved coverage policy." },
       { name: "date", label: "Request date", kind: "date", required: true, default: OPTIONS.today,
         help: "Every 'days before' in the policy counts back from this date." },
       { name: "reason", label: "For", kind: "select", options: own(c, "Condition") }],
@@ -578,24 +651,263 @@ async function showPatient(pid) {
     requests, SECTIONS.map(section));
 }
 
+// ---------- coverage policies ----------
+
+async function showPolicies() {
+  const { policies } = await api("/api/policies");
+  document.title = "Policies · PA-Packet";
+  const fromText = () => formDialog({
+    title: "Draft rules from policy text", submit: "Ask Claude to draft", busy: "Claude is reading the text (about a minute)…",
+    intro: "Paste the section of a real insurer policy or clinical guideline for one service. Claude turns only that text into a checklist, and every rule must quote the sentence it comes from. Nothing is saved until you save it as a draft, and an admin must approve it before Claude uses it. This uses your Claude plan.",
+    fields: [
+      { name: "source_name", label: "Source: insurer or publisher, document, version or date", required: true },
+      { name: "source_url", label: "Link to the source", kind: "url", required: true },
+      { name: "text", label: "Policy text", kind: "textarea", required: true }],
+    onSubmit: async (v) => { PENDING_POLICY = await api("/api/policies/from-text", v); location.hash = "#/policy-edit/new"; },
+  });
+  show(
+    head("Coverage policies", "The rules Claude answers for each service. Claude only uses an approved version. Every change is a new version, and each packet keeps the version it was judged under.",
+      can("edit_policy") ? h("a", { class: "btn primary", href: "#/policy-edit/new" }, "New service") : null,
+      can("edit_policy") ? h("button", { class: "btn", type: "button", onclick: fromText }, "Draft from policy text") : null),
+    h("div", { class: "card table-card" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Service", "CPT", "In force", "Draft", "Versions"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, policies.map((p) => {
+        const inForce = p.versions.find((v) => v.version === p.active);
+        const href = `#/policy/${p.cpt}/${p.active || p.latest}`;
+        return h("tr", { class: "clickable", onclick: () => { location.hash = href; } },
+          h("td", {}, h("a", { href }, p.service)), h("td", { class: "mono" }, p.cpt),
+          h("td", {}, inForce ? [chip("approved", `Version ${p.active}`), h("div", { class: "muted small" },
+            `approved by ${inForce.approved_by} · ${when(inForce.approved_at)}`)] : chip("none", "None approved")),
+          h("td", {}, p.draft ? h("a", { href: `#/policy/${p.cpt}/${p.draft}` }, chip("in_review", `Version ${p.draft}`)) : "–"),
+          h("td", {}, p.versions.length));
+      })))));
+}
+
+const versionChip = (x, active) => (x.version === active ? chip("approved", "In force")
+  : x.status === "draft" ? chip("in_review", "Draft") : x.status === "approved" ? chip("none", "Replaced") : chip("sent_back", "Discarded"));
+
+async function showPolicy(cpt, version) {
+  const v = await api(`/api/policies/${encodeURIComponent(cpt)}/${version}`);
+  if (location.hash !== `#/policy/${cpt}/${version}`) return;
+  const p = v.policy;
+  document.title = `${p.service} v${version} · PA-Packet`;
+  const draft = v.versions.find((x) => x.status === "draft");
+  const act = async (path, question) => {
+    if (!confirm(question)) return;
+    try { await api(`/api/policies/${encodeURIComponent(cpt)}/${version}/${path}`, {}); await showPolicy(cpt, version); } catch (x) { alert(x.message); }
+  };
+  const isDraft = v.status === "draft";
+  show(
+    h("div", { class: "page-head" }, h("div", {},
+      h("a", { href: "#/policies", class: "small" }, "← All policies"),
+      h("h1", { tabindex: -1 }, p.service),
+      h("p", { class: "muted" }, `CPT ${p.cpt} · version ${v.version} · `, versionChip(v, v.active))),
+    h("div", { class: "toolbar" },
+      isDraft && can("edit_policy") ? h("a", { class: "btn", href: `#/policy-edit/${cpt}` }, "Edit draft") : null,
+      isDraft && can("approve_policy") ? h("button", { class: "btn primary", type: "button", onclick: () => act("approve",
+        "Approve this version? Claude will use it for every new draft of this service. Packets drafted under an older version must be redrafted before they can be approved.") }, "Approve") : null,
+      isDraft && can("edit_policy") ? h("button", { class: "btn danger", type: "button", onclick: () => act("discard",
+        "Discard this draft? It stays in the version history.") }, "Discard") : null,
+      !draft && can("edit_policy") && v.status !== "discarded" ? h("a", { class: "btn", href: `#/policy-edit/${cpt}/${version}` }, "Start a new version from this one") : null)),
+    isDraft ? h("div", { class: "alert warn" }, "This is a draft. Claude does not use it until an admin approves it.") : null,
+    !isDraft && draft ? h("div", { class: "alert info" }, "Version ", h("a", { href: `#/policy/${cpt}/${draft.version}` }, String(draft.version)), " is a draft waiting for approval.") : null,
+    h("div", { class: "case-layout" },
+      h("div", {},
+        h("section", { class: "card" }, h("h2", {}, "Approval rule"), h("p", { class: "mono" }, p.approve_if),
+          h("p", { class: "muted small" }, "Each answer is met, not met or insufficient. When the rule fails, the outcome is “needs more information” if insufficient answers could still make it pass, otherwise “does not meet criteria”.")),
+        p.criteria.map((c) => h("section", { class: "card criterion" },
+          h("div", { class: "criterion-head" }, h("div", {}, h("h2", {}, c.question), h("span", { class: "id" }, c.id))), ruleList(c)))),
+      h("aside", { class: "side" },
+        h("section", { class: "card" }, h("h2", {}, "About this version"), facts([
+          ["Written by", (v.authors || []).join(", ")], ["Created", when(v.created_at)], ["Edited", when(v.edited_at)],
+          ["Approved by", v.approved_by], ["Approved", when(v.approved_at)], ["Discarded by", v.discarded_by]]),
+        p.note ? h("p", { class: "small muted spaced" }, p.note) : null),
+        h("section", { class: "card" }, h("h2", {}, "Sources"), h("ul", { class: "plain-list small" }, p.sources.map((src) =>
+          h("li", {}, h("a", { href: src.url, target: "_blank", rel: "noopener noreferrer" }, src.name))))),
+        h("section", { class: "card" }, h("h2", {}, "Versions"), h("ol", { class: "timeline" }, [...v.versions].reverse().map((x) => h("li", {},
+          x.version === v.version ? h("strong", {}, `Version ${x.version}`) : h("a", { href: `#/policy/${cpt}/${x.version}` }, `Version ${x.version}`),
+          " ", versionChip(x, v.active), h("div", { class: "muted small" }, x.approved_by ? `approved by ${x.approved_by}`
+            : `by ${(x.authors || []).join(", ")}`))))))));
+}
+
+async function showPolicyEditor(cpt, from) {
+  let pol, base = null, quotes = null, title;
+  if (cpt === "new") {
+    const pending = PENDING_POLICY;
+    PENDING_POLICY = null;
+    pol = pending?.policy || { sources: [{}], criteria: [{}] };
+    quotes = pending?.quotes || null;
+    title = pending ? "Check the rules Claude drafted" : "New service";
+  } else {
+    const p = (await api("/api/policies")).policies.find((x) => x.cpt === cpt);
+    if (!p) throw new Error("No such policy.");
+    if (from && p.draft) throw new Error(`Version ${p.draft} is already a draft. Edit or discard it first.`);
+    const version = from ? Number(from) : p.draft;
+    if (!version) throw new Error("This policy has no draft to edit.");
+    pol = (await api(`/api/policies/${encodeURIComponent(cpt)}/${version}`)).policy;
+    base = from ? p.latest : p.draft;
+    title = from ? `New version of ${pol.service}` : `Edit draft version ${p.draft}`;
+  }
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  document.title = `${title} · PA-Packet`;
+  let n = 0;
+  const control = (tag, value, attrs = {}) => {
+    const el = h(tag, { id: `pe-${n++}`, ...(tag === "input" ? { type: "text" } : { rows: 3 }), ...attrs });
+    el.value = value ?? "";
+    return el;
+  };
+  const field = (label, el, help, optional) => h("div", { class: "field" },
+    h("label", { for: el.id }, label, optional ? h("span", { class: "muted small" }, " (optional)") : null), el,
+    help ? h("div", { class: "muted small" }, help) : null);
+
+  const cptEl = control("input", pol.cpt, { disabled: cpt !== "new", class: "narrow-input", inputmode: "text" });
+  const serviceEl = control("input", pol.service);
+  const noteEl = control("textarea", pol.note);
+  const ruleEl = control("input", pol.approve_if, { class: "mono" });
+
+  const sources = [];
+  const sourceBox = h("div", {});
+  const addSource = (src = {}) => {
+    const row = { name: control("input", src.name), url: control("input", src.url, { type: "url" }) };
+    row.el = h("div", { class: "source-row" }, field("Source name", row.name), field("Link", row.url),
+      h("button", { class: "btn small danger", type: "button", onclick: () => { sources.splice(sources.indexOf(row), 1); row.el.remove(); } }, "Remove"));
+    sources.push(row);
+    sourceBox.append(row.el);
+  };
+  arr(pol.sources).forEach(addSource);
+
+  const crits = [];
+  const critBox = h("div", {});
+  const addCriterion = (c = {}) => {
+    const listKey = c.red_flags ? "red_flags" : "findings";
+    const row = {
+      listKey, id: control("input", c.id, { class: "mono" }), question: control("input", c.question),
+      counts: control("textarea", c.counts), list: control("textarea", arr(c[listKey]).join("\n"), { rows: 4 }),
+      met: control("textarea", c.met), not_met: control("textarea", c.not_met), insufficient: control("textarea", c.insufficient),
+      quote: control("textarea", c.source_quote),
+    };
+    const found = quotes && c.id in quotes ? quotes[c.id] : null;
+    row.el = h("fieldset", { class: "card criterion-edit" },
+      h("legend", {}, "Criterion"),
+      found === true ? h("div", { class: "alert ok small" }, "✓ The quote below was found word for word in the text you pasted.") : null,
+      found === false ? h("div", { class: "alert error small" }, "✗ The quote below was not found in the text you pasted. Check this rule against the source before saving.") : null,
+      field("ID", row.id, "Used in the approval rule: a-z, 0-9 and _, like pain_duration."),
+      field("Question", row.question),
+      field("What counts", row.counts, "For example, which treatments count.", true),
+      field(listKey === "red_flags" ? "Red flags, one per line" : "Findings that count, one per line", row.list, null, true),
+      field("The answer is met when…", row.met), field("The answer is not met when…", row.not_met),
+      field("The answer is insufficient when…", row.insufficient),
+      field("Quote from the source", row.quote, "The sentence in the source this rule rests on.", true),
+      h("button", { class: "btn small danger", type: "button", onclick: () => { crits.splice(crits.indexOf(row), 1); row.el.remove(); } }, "Remove criterion"));
+    crits.push(row);
+    critBox.append(row.el);
+  };
+  (arr(pol.criteria).length ? arr(pol.criteria) : [{}]).forEach((c) => addCriterion(c && typeof c === "object" ? c : {}));
+
+  const val = (el) => el.value.trim();
+  const collect = () => ({
+    cpt: val(cptEl), service: val(serviceEl), note: val(noteEl), approve_if: val(ruleEl),
+    sources: sources.map((r) => ({ name: val(r.name), url: val(r.url) })).filter((x) => x.name || x.url),
+    criteria: crits.map((r) => {
+      const c = { id: val(r.id), question: val(r.question), counts: val(r.counts), met: val(r.met), not_met: val(r.not_met),
+        insufficient: val(r.insufficient), source_quote: val(r.quote) };
+      c[r.listKey] = r.list.value.split("\n").map((x) => x.trim()).filter(Boolean);
+      return c;
+    }),
+  });
+  const err = h("div", { class: "alert error", role: "alert", hidden: true });
+  const save = h("button", { class: "btn primary", type: "submit" }, "Save draft");
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    err.hidden = true;
+    try {
+      const policy = collect();
+      if (cpt === "new") {
+        const ex = (await api("/api/policies")).policies.find((x) => x.cpt === policy.cpt.toUpperCase());
+        if (ex?.draft) throw new Error(`Version ${ex.draft} of the ${ex.service} policy is already a draft. Finish or discard it first.`);
+        base = ex ? ex.latest : null; // a known CPT code: this becomes its next version
+      }
+      const r = await api("/api/policies", { policy, base_version: base });
+      location.hash = `#/policy/${r.cpt}/${r.version}`;
+    } catch (x) {
+      err.textContent = x.message;
+      err.hidden = false;
+      save.disabled = false;
+      err.scrollIntoView({ block: "center" });
+    }
+  } },
+  h("section", { class: "card" }, h("h2", {}, "Service"),
+    field("CPT code", cptEl, cpt === "new" ? "The procedure code on the request; it picks this policy." : null),
+    field("Service name", serviceEl, "Shown on requests, like “MRI knee without contrast (CPT 73721)”."),
+    field("Note", noteEl, "What the policy leaves out, and where its rules come from.", true)),
+  h("section", { class: "card" }, h("h2", {}, "Sources"),
+    h("p", { class: "muted small" }, "Rules must come from a real insurer policy or clinical guideline. Never invent them."),
+    sourceBox, h("button", { class: "btn small", type: "button", onclick: () => addSource() }, "Add source")),
+  h("h2", { class: "spaced" }, "Criteria"), critBox,
+  h("button", { class: "btn small", type: "button", onclick: () => addCriterion() }, "Add criterion"),
+  h("section", { class: "card spaced" }, h("h2", {}, "Approval rule"),
+    field("Approve when", ruleEl, "Criterion IDs with “is met”, joined by AND and OR, with brackets. Example: xray is met AND (exam_findings is met OR conservative_care is met)")),
+  err,
+  h("div", { class: "toolbar spaced" }, save, h("a", { class: "btn", href: cpt === "new" ? "#/policies" : `#/policies` }, "Cancel")),
+  h("p", { class: "muted small" }, "Saving makes a draft. Claude does not use it until an admin approves it."));
+  show(h("div", { class: "page-head" }, h("div", {}, h("a", { href: "#/policies", class: "small" }, "← All policies"),
+    h("h1", { tabindex: -1 }, title),
+    quotes ? h("p", { class: "muted" }, "Claude drafted these rules from the text you pasted. Read every rule against the source and correct it before saving.") : null)),
+  form);
+}
+
 // ---------- evaluation ----------
 
+const bar = (fraction) => { const fill = h("span", {}); fill.style.width = `${Math.round((fraction || 0) * 100)}%`; return h("div", { class: "bar" }, fill); };
+
+function casesTable(cases) {
+  return h("div", { class: "card table-card" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["Case", "Service", "What it tests", "Correct answers"].map((t) => h("th", { scope: "col" }, t)))),
+    h("tbody", {}, cases.map((c) => h("tr", {},
+      h("td", {}, h("a", { href: `#/packet/${c.request.split("/")[1]}`, class: "mono" }, c.id),
+        c.labeled_by ? h("div", { class: "muted small" }, `by ${c.labeled_by}`) : null),
+      h("td", { class: "small" }, c.service || `CPT ${c.policy.cpt}`, h("div", { class: "muted" }, `labels for version ${c.policy.version}`),
+        c.policy_changed ? h("div", { class: "alert warn small" }, "The policy has a newer version: check these labels.") : null),
+      h("td", { class: "small" }, c.summary),
+      h("td", {}, h("div", { class: "chips" }, Object.entries(c.expected).map(([k, e]) => chip(e.status, `${k}: ${LABEL[e.status]}`)))))))));
+}
+
 async function showEval() {
-  const { runs } = await api("/api/eval");
+  clearTimeout(pollTimer);
+  const { runs, running, cases } = await api("/api/eval");
+  if (location.hash !== "#/eval") return;
   document.title = "Evaluation · PA-Packet";
-  const top = head("Evaluation", "Claude's answers scored against the hand-labeled test cases. An answer is right when the status matches and it cites a labeled record, with no citation problems.");
-  if (!runs.length) {
-    view.replaceChildren(top, h("div", { class: "card empty" }, h("p", {}, "No runs yet."),
-      h("code", {}, ".venv/Scripts/python scripts/run_eval.py --run baseline")));
-    return;
-  }
+  const appCases = cases.filter((c) => c.source === "app");
+  const fileCases = cases.filter((c) => c.source === "file");
+  const which = h("select", { "aria-label": "Test cases to run" }, [["all", `All test cases (${cases.length})`],
+    ["app", `Made in the app (${appCases.length})`], ["file", `From eval/cases.json (${fileCases.length})`]]
+    .map(([v, l]) => h("option", { value: v }, l)));
+  const start = async (e) => {
+    const n = { all: cases.length, app: appCases.length, file: fileCases.length }[which.value];
+    if (!confirm(`Claude will answer ${n} test case${n === 1 ? "" : "s"}, two at a time, on your Claude plan: about ${Math.max(1, Math.round(n * 0.4))} minutes. Drafts made from a packet's own page are kept. Continue?`)) return;
+    e.currentTarget.disabled = true;
+    try { await api("/api/eval/start", { cases: which.value }); } catch (x) { alert(x.message); }
+    await showEval();
+  };
+  const stop = async () => { try { await api("/api/eval/stop", {}); } catch (x) { alert(x.message); } await showEval(); };
+  const runner = running
+    ? h("section", { class: "card", role: "status" }, h("h2", {}, h("span", { class: "spinner" }), " Evaluation running"),
+      h("p", { class: "small" }, `${running.run}: ${running.done} of ${running.total} test cases answered · started by ${running.by}. This page updates by itself.`),
+      bar(running.done / running.total),
+      running.stopping ? h("p", { class: "muted small spaced" }, "Stopping: cases already started will finish, then the run is scored.")
+        : can("run_eval") ? h("button", { class: "btn small danger spaced", type: "button", onclick: stop }, "Stop") : null)
+    : can("run_eval") ? h("section", { class: "card" }, h("h2", {}, "Run the evaluation"),
+      h("p", { class: "muted small" }, "Claude answers each test case as it would a real packet, and every answer is scored against the hand labels: right when the status matches and it cites a labelled record, with no citation problems."),
+      h("div", { class: "toolbar" }, which, h("button", { class: "btn primary", type: "button", onclick: start }, "Start run"))) : null;
+
   const mistakes = h("div", {});
   const claudeCell = (got) => (got.error ? h("span", { class: "small" }, got.error) : [chip(got.status),
     h("div", { class: "mono small" }, (got.citations || []).join(", ")),
     (got.problems || []).length ? h("div", { class: "small" }, got.problems.join("; ")) : null,
     got.reason ? h("div", { class: "small muted" }, got.reason) : null]);
   const row = (w) => h("tr", {},
-    h("td", {}, h("a", { href: `#/packet/${w.case}-mri`, class: "mono" }, w.case)),
+    h("td", {}, h("a", { href: `#/packet/${w.request ? w.request.split("/")[1] : `${w.case}-mri`}`, class: "mono" }, w.case)),
     h("td", { class: "mono" }, w.criterion),
     h("td", {}, chip(w.expected.status), h("div", { class: "mono small" }, w.expected.citations.join(", "))),
     h("td", {}, claudeCell(w.got)));
@@ -606,21 +918,87 @@ async function showEval() {
         h("thead", {}, h("tr", {}, ["Case", "Criterion", "Hand label", "Claude"].map((t) => h("th", { scope: "col" }, t)))),
         h("tbody", {}, run.wrong.map(row))))
       : h("p", { class: "muted" }, "None."));
-  view.replaceChildren(top,
-    h("div", { class: "runs" }, runs.map((r) => h("section", { class: "card" },
+  show(
+    head("Evaluation", "Claude's answers scored against hand-labelled test cases. Mark any packet as a test case from its page."),
+    runner,
+    h("h2", { class: "spaced" }, "Runs"),
+    runs.length ? h("div", { class: "runs" }, runs.map((r) => h("section", { class: "card" },
       h("div", { class: "criterion-head" }, h("h2", {}, r.run), h("span", { class: "muted small" }, `${r.model || ""} · ${when(r.saved)}`)),
       h("div", { class: "big" }, pct(r.answers.accuracy)),
       h("p", { class: "muted small" }, `${r.answers.correct}/${r.answers.total} answers right · decisions ${r.decisions.correct}/${r.decisions.total} (${pct(r.decisions.accuracy)})`),
       h("p", { class: "small" }, `Answers with citation problems: ${r.answers_with_citation_problems}` +
-        (r.not_scored.length ? ` · not scored: ${r.not_scored.join(", ")}` : "")),
-      Object.entries(r.by_criterion).map(([c, t]) => {
-        const fill = h("span", {});
-        fill.style.width = `${t.accuracy * 100}%`;
-        return h("div", { class: "small" }, h("span", { class: "mono" }, c), ` ${t.correct}/${t.total}`, h("div", { class: "bar" }, fill));
-      }),
-      h("button", { class: "btn small spaced", type: "button", onclick: () => showMistakes(r) }, "Show wrong answers")))),
-    mistakes);
-  showMistakes(runs[0]);
+        (r.not_scored.length ? ` · not scored: ${r.not_scored.length > 6 ? `${r.not_scored.length} cases` : r.not_scored.join(", ")}` : "")),
+      Object.entries(r.by_criterion).map(([c, t]) => h("div", { class: "small" }, h("span", { class: "mono" }, c), ` ${t.correct}/${t.total}`, bar(t.accuracy))),
+      h("button", { class: "btn small spaced", type: "button", onclick: () => showMistakes(r) }, "Show wrong answers"))))
+      : h("p", { class: "muted" }, "No runs yet."),
+    mistakes,
+    h("h2", { class: "spaced" }, `Test cases made in the app (${appCases.length})`),
+    appCases.length ? casesTable(appCases) : h("p", { class: "muted small" }, "None yet. Open a packet and choose “Make this a test case”."),
+    h("details", { class: "card spaced" }, h("summary", {}, h("strong", {}, `The ${fileCases.length} test cases from eval/cases.json`),
+      h("span", { class: "muted small" }, " · read-only here; their charts are locked")), casesTable(fileCases)));
+  if (runs.length) showMistakes(runs[0]);
+  if (running) pollTimer = setTimeout(() => showEval().catch(() => {}), 5000);
+}
+
+// ---------- print / PDF ----------
+
+function printRecord(rec) {
+  if (rec.missing) return h("div", { class: "evidence" }, h("strong", { class: "mono" }, rec.id), ` · ${rec.missing}`);
+  const skip = new Set(["id", "text", "preview", "name", "type"]);
+  const rows = Object.entries(rec).filter(([k, v]) => !skip.has(k) && v != null && !(Array.isArray(v) && !v.length))
+    .map(([k, v]) => [k.replaceAll("_", " "), Array.isArray(v) ? v.join("; ") : String(v)]);
+  return h("div", { class: "evidence" }, h("div", {}, h("strong", {}, rec.name || rec.type || rec.relationship || ""), " ",
+    h("span", { class: "mono small" }, rec.id)), facts(rows), rec.text ? h("p", { class: "note-text" }, rec.text) : null);
+}
+
+async function showPrint(id) {
+  const d = await api(`/api/packets/${encodeURIComponent(id)}?print=1`);
+  if (location.hash !== `#/print/${id}`) return;
+  document.title = `Packet ${id} · ${d.patient.name}`; // browsers use the title as the PDF file name
+  const dec = d.review.decision;
+  const answers = d.draft?.answers || {};
+  const final = (c) => d.review.answers[c.id];
+  const outcome = dec ? dec.outcome : d.review.outcome || d.draft?.decision;
+  const stamp = dec ? (dec.action === "approve_packet" ? ["ok", `Approved by ${dec.by} · ${when(dec.at)}`]
+    : ["no", `Sent back by ${dec.by} · ${when(dec.at)}`]) : ["draft", "Not approved: draft for review"];
+  show(
+    h("div", { class: "toolbar no-print" }, h("a", { class: "btn", href: `#/packet/${id}` }, "← Back to the packet"),
+      h("button", { class: "btn primary", type: "button", onclick: () => window.print() }, "Print or save as PDF"),
+      h("span", { class: "muted small" }, "To get a PDF, choose “Save as PDF” as the printer.")),
+    h("article", { class: "print-doc" },
+      h("p", { class: "print-banner" }, "SYNTHETIC TEST DATA · not a real patient · research demo, not medical or billing advice"),
+      h("div", { class: "print-head" }, h("div", {}, h("h1", { tabindex: -1 }, "Prior-authorization packet"),
+        h("p", { class: "muted" }, `${d.request.name} · ${d.request.id}`)), h("p", { class: `stamp ${stamp[0]}` }, stamp[1])),
+      h("div", { class: "print-grid" },
+        h("section", {}, h("h2", {}, "Patient"), facts([["Name", d.patient.name], ["Sex", d.patient.gender],
+          ["Born", d.patient.birth_date], ["Record", d.patient.ref]])),
+        h("section", {}, h("h2", {}, "Request"), facts([["Service", d.request.name], ["Request date", d.request.request_date],
+          ["Status", d.request.status], ["Policy", `${d.policy.service}, version ${d.policy.version}`],
+          ["Outcome", outcome ? LABEL[outcome] || outcome : "No draft yet"]]))),
+      d.stale && !dec ? h("p", { class: "alert warn" }, `${d.stale} Ask Claude to redraft before approving.`) : null,
+      !d.draft || d.draft.error ? h("p", {}, "Claude has not drafted this packet yet.") : [
+        h("h2", {}, "Answers"),
+        h("table", { class: "print-table" }, h("thead", {}, h("tr", {}, ["Question", "Answer", "Reviewed by", "Evidence"].map((t) => h("th", { scope: "col" }, t)))),
+          h("tbody", {}, d.policy.criteria.map((c) => h("tr", {}, h("td", {}, c.question),
+            h("td", {}, chip(final(c)?.status || answers[c.id]?.status), final(c) && final(c).status !== answers[c.id]?.status
+              ? h("div", { class: "small muted" }, `Claude said ${LABEL[answers[c.id]?.status] || "nothing"}`) : null),
+            h("td", { class: "small" }, final(c) ? `${final(c).by} · ${when(final(c).at)}` : "Not reviewed"),
+            h("td", { class: "mono small" }, (answers[c.id]?.citations || []).join(", ") || "–"))))),
+        d.policy.criteria.map((c) => h("section", { class: "print-crit" },
+          h("h3", {}, c.question, h("span", { class: "mono muted small" }, ` ${c.id}`)),
+          h("p", {}, "Answer: ", chip(final(c)?.status || answers[c.id]?.status), final(c)?.note ? ` · reviewer's note: “${final(c).note}”` : ""),
+          answers[c.id]?.reason ? h("p", { class: "small" }, h("strong", {}, "Claude's reason: "), answers[c.id].reason) : null,
+          (answers[c.id]?.problems || []).length ? h("p", { class: "alert error small" }, `Citation check failed: ${answers[c.id].problems.join("; ")}`) : null,
+          (answers[c.id]?.citations || []).map((ref) => printRecord(d.records[ref] || { id: ref, missing: "not loaded" })))),
+      ],
+      h("h2", {}, "Decision"),
+      dec ? h("p", {}, `${dec.action === "approve_packet" ? "Approved" : "Sent back"} by ${dec.by} on ${when(dec.at)}. Outcome: `, chip(dec.outcome),
+        dec.note ? ` · “${dec.note}”` : "") : h("p", {}, "Not decided yet."),
+      h("h2", {}, "Audit trail"),
+      h("ol", { class: "print-audit small" }, [...d.audit].reverse().map((e) => h("li", {}, `${when(e.at)} · ${e.username || "system"} · ${ACTION[e.action] || e.action}`,
+        describe(e) ? ` · ${describe(e)}` : ""))),
+      h("p", { class: "muted small spaced" }, `Printed by ${ME.username} on ${when(new Date().toISOString())} from PA-Packet. ` +
+        `Sources of the policy: ${d.policy.sources.map((src) => src.name).join("; ")}. This demo does not send anything to an insurer.`)));
 }
 
 // ---------- audit log ----------
@@ -635,7 +1013,8 @@ async function showAudit() {
       h("tbody", {}, events.map((e) => h("tr", {},
         h("td", { class: "small" }, when(e.at)), h("td", {}, e.username || "system"), h("td", {}, ACTION[e.action] || e.action),
         h("td", {}, e.case_id ? (e.case_id.includes("-") ? h("a", { href: `#/packet/${e.case_id}`, class: "mono" }, e.case_id)
-          : h("span", { class: "mono" }, e.case_id)) : "–"),
+          : h("span", { class: "mono" }, e.case_id)) : e.detail.cpt && e.detail.version
+          ? h("a", { href: `#/policy/${e.detail.cpt}/${e.detail.version}`, class: "small" }, `Policy ${e.detail.cpt} v${e.detail.version}`) : "–"),
         h("td", { class: "small" }, describe(e))))))));
 }
 
@@ -718,15 +1097,22 @@ async function route() {
   if (ME.must_change && location.hash !== "#/account") { location.hash = "#/account"; return; }
   const hash = location.hash || "#/";
   const packet = hash.match(/^#\/packet\/([A-Za-z0-9.-]+)$/);
+  const print = hash.match(/^#\/print\/([A-Za-z0-9.-]+)$/);
   const patient = hash.match(/^#\/patient\/([A-Za-z0-9.-]+)$/);
-  const name = packet ? "packets" : patient ? "patients" : (hash.slice(2) || "packets");
+  const policy = hash.match(/^#\/policy\/([0-9A-Z]{5})\/([0-9]+)$/);
+  const editor = hash.match(/^#\/policy-edit\/(new|[0-9A-Z]{5})(?:\/([0-9]+))?$/);
+  const name = packet || print ? "packets" : patient ? "patients" : policy || editor ? "policies" : (hash.slice(2) || "packets");
   for (const a of document.querySelectorAll(".app-nav a")) {
     if (a.dataset.route === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   }
   view.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Loading…"));
   try {
     if (packet) await showPacket(packet[1], true);
+    else if (print) await showPrint(print[1]);
     else if (patient) await showPatient(patient[1]);
+    else if (policy) await showPolicy(policy[1], Number(policy[2]));
+    else if (editor && can("edit_policy")) await showPolicyEditor(editor[1], editor[2]);
+    else if (name === "policies") await showPolicies();
     else if (name === "patients") await showPatients();
     else if (name === "eval") await showEval();
     else if (name === "audit") await showAudit();

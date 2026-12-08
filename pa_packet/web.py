@@ -1,6 +1,7 @@
 """The PA-Packet app: landing page, sign-in, patients and their charts, prior-authorization requests, Claude's
-draft packets, human review, user admin and an append-only audit log. Review state is rebuilt from the audit
-log, so nothing changes without a record. Only this app writes records; Claude's tools stay read-only.
+draft packets, human review, coverage policies, test cases and evaluation runs, user admin and an append-only
+audit log. Review state is rebuilt from the audit log, so nothing changes without a record. Only this app writes
+records; Claude's tools stay read-only.
 
     .venv/Scripts/python -m pa_packet.web adduser alice    # create an admin account or reset its password
     .venv/Scripts/python -m pa_packet.web                  # serves http://127.0.0.1:8000
@@ -32,7 +33,7 @@ from starlette.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from pa_packet import agent, mcp_server, records
+from pa_packet import agent, evaluation, mcp_server, policies, records
 from pa_packet.fhir_tools import SEARCHABLE, day, entered_in_error, main_date, name, note_text, summarize
 from pa_packet.packet import decide
 from pa_packet.synthea import problems_with_base
@@ -49,11 +50,14 @@ FHIR_ID = re.compile(r"[A-Za-z0-9\-.]{1,64}")
 STATUSES = ("met", "not_met", "insufficient")
 ROLES = ("admin", "staff", "reviewer", "viewer")
 CAN = {"edit_chart": {"admin", "staff"}, "draft": {"admin", "staff", "reviewer"},
-       "review": {"admin", "reviewer"}, "manage_users": {"admin"}}
+       "review": {"admin", "reviewer"},  # also labels test cases
+       "edit_policy": {"admin", "reviewer"}, "approve_policy": {"admin"}, "run_eval": {"admin", "reviewer"},
+       "manage_users": {"admin"}}
 CHART_CHANGES = ("add_record", "edit_record", "remove_record")
 CHART_ACTIONS = CHART_CHANGES + ("create_patient", "load_sample_patient", "create_request")
 # Test-case patients are locked: changing their charts would make the evaluation meaningless.
-TEST_PATIENTS = {m["patient"] for m in json.loads(MANIFEST.read_text())} if MANIFEST.exists() else set()
+FILE_TEST_PATIENTS = {m["patient"] for m in json.loads(MANIFEST.read_text())} if MANIFEST.exists() else set()
+LEGACY_POLICY = {"cpt": "72148", "version": 1}  # drafts from before policies had versions: all lumbar MRI, version 1
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
@@ -162,21 +166,32 @@ def fhir_search(path):
     return found
 
 
-def patient_view(p):
+def locked_patients():
+    return FILE_TEST_PATIENTS | {c["patient"] for c in evaluation.app_cases()}
+
+
+def patient_view(p, locked=None):
     ref = f"Patient/{p['id']}"
+    locked = ref in (locked_patients() if locked is None else locked)
     n = (p.get("name") or [{}])[0]
-    kind = ("test case" if ref in TEST_PATIENTS else "sample" if records.has_tag(p, records.SAMPLE)
+    kind = ("test case" if locked else "sample" if records.has_tag(p, records.SAMPLE)
             else "created in app" if records.has_tag(p, records.TAG) else "other")
     return {"id": p["id"], "ref": ref, "name": " ".join(n.get("given", [])[:1] + [n.get("family", "")]).strip(),
-            "gender": p.get("gender"), "birth_date": p.get("birthDate"), "kind": kind, "locked": ref in TEST_PATIENTS}
+            "gender": p.get("gender"), "birth_date": p.get("birthDate"), "kind": kind, "locked": locked}
 
 
 def all_requests():
-    """Every MRI request that was not entered in error, with its patient."""
+    """Every prior-authorization request (an order whose service has an approved policy) that was not entered in
+    error, with its patient."""
     found = fhir_search("ServiceRequest?" + urllib.parse.urlencode({"_include": "ServiceRequest:subject", "_count": 200}))
     patients = {f"Patient/{r['id']}": r for r in found if r["resourceType"] == "Patient"}
     return [(r, patients.get(r.get("subject", {}).get("reference"))) for r in found
-            if r["resourceType"] == "ServiceRequest" and mcp_server.is_mri_request(r) and not entered_in_error(r)]
+            if r["resourceType"] == "ServiceRequest" and mcp_server.request_policy(r) and not entered_in_error(r)]
+
+
+def active_services():
+    """{cpt: service name} for every service with an approved policy: what a new request may order."""
+    return {cpt: p["service"] for cpt in policies.services() if (p := policies.active(cpt))}
 
 
 def packet_patient(packet_id):
@@ -195,8 +210,10 @@ def clean_synthea_files():
 # ---------- drafts, reviews and the Claude queue ----------
 
 def current_draft(packet_id):
-    """The newest saved agent result for the packet, skipping runs where Claude itself failed."""
-    for path in sorted(agent.RUNS.glob(f"*/{packet_id}.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+    """The newest saved agent result for the packet, skipping runs where Claude itself failed. A draft asked for
+    from the packet page (run "app") wins over evaluation runs, so running the evaluation never resets a review."""
+    paths = agent.RUNS.glob(f"*/{packet_id}.json")
+    for path in sorted(paths, key=lambda p: (p.parent.name == "app", p.stat().st_mtime), reverse=True):
         raw = path.read_bytes()
         result = json.loads(raw)
         if result.get("error_kind") != "claude":
@@ -235,6 +252,31 @@ def chart_changed_since(patient_ref, when):
     t = query("SELECT MAX(at) AS t FROM audit WHERE action IN (?, ?, ?) AND json_extract(detail, '$.patient') = ?",
               (*CHART_CHANGES, patient_ref))[0]["t"]
     return bool(t and when and t > when)
+
+
+def draft_policy(draft):
+    """The policy version a draft was judged under, with its version number."""
+    used = draft.get("policy") or LEGACY_POLICY
+    v = policies.get(used["cpt"], used["version"])
+    return v["policy"] | {"version": v["version"]} if v else None
+
+
+def staleness(draft, patient_ref):
+    """Why a draft may no longer be approved, or None."""
+    if not draft:
+        return None
+    if chart_changed_since(patient_ref, draft.get("created")):
+        return "The chart changed after Claude drafted this packet."
+    used = draft.get("policy") or LEGACY_POLICY
+    now = policies.active(used["cpt"])
+    if now and now["version"] != used["version"]:
+        return (f"Version {now['version']} of the policy was approved after Claude drafted this packet "
+                f"under version {used['version']}.")
+    return None
+
+
+def test_case_of(packet_id):
+    return next((c for c in evaluation.all_cases() if evaluation.packet_of(c) == packet_id), None)
 
 
 QUEUE_LOCK = threading.Lock()
@@ -450,6 +492,7 @@ def update_user(request, body):
 
 def options(request):
     return {"choices": {t: [[k, records.CODES[k][2]] for k in keys] for t, keys in records.CHOICES.items()},
+            "services": [[cpt, name] for cpt, name in active_services().items()],
             "doses": records.DOSE, "units": {k: v[0] for k, v in records.UNITS.items()},
             "today": date.today().isoformat()}
 
@@ -458,7 +501,8 @@ def list_patients(request):
     params = {"_count": 200, "_sort": "family"}
     if q := request.query_params.get("q", "").strip()[:60]:
         params["name"] = q
-    return {"patients": [patient_view(p) for p in fhir_search("Patient?" + urllib.parse.urlencode(params))]}
+    locked = locked_patients()
+    return {"patients": [patient_view(p, locked) for p in fhir_search("Patient?" + urllib.parse.urlencode(params))]}
 
 
 def create_patient(request, body):
@@ -505,7 +549,7 @@ def get_patient(request):
     for t in SEARCHABLE:
         rows = []
         for r in sorted(mcp_server._search(t, ref, include_errors=True), key=lambda r: main_date(r) or "", reverse=True):
-            if t == "ServiceRequest" and not mcp_server.is_mri_request(r):
+            if t == "ServiceRequest" and not mcp_server.request_policy(r):
                 continue  # shortcut: other orders (a therapy referral) are not shown; add a section if staff need them
             removed = entered_in_error(r)
             editable = (t in records.PREFIX and t != "ServiceRequest" and records.has_tag(r, records.TAG)
@@ -532,7 +576,7 @@ def writable_patient(request):
     p = mcp_server._read(f"Patient/{pid}") if FHIR_ID.fullmatch(pid) else None
     if p is None:
         return None, error("No such patient.", 404)
-    if f"Patient/{pid}" in TEST_PATIENTS:
+    if f"Patient/{pid}" in locked_patients():
         return None, error("Test-case patients are locked so the evaluation stays valid.", 403)
     return p, None
 
@@ -555,7 +599,7 @@ def add_record(request, body):
         return error("That kind of record cannot be added.", 400)
     rid = f"{records.PREFIX[rtype]}-{secrets.token_hex(6)}"
     try:
-        r = records.build(rtype, rid, ref, body.get("form") or {}, date.today(), own_refs(ref))
+        r = records.build(rtype, rid, ref, body.get("form") or {}, date.today(), own_refs(ref), active_services())
     except records.FormError as e:
         return error(str(e), 400)
     fhir_put(r)
@@ -624,13 +668,14 @@ def list_packets(request):
     events = {}
     for e in query("SELECT * FROM audit WHERE case_id IS NOT NULL ORDER BY id"):
         events.setdefault(e["case_id"], []).append(e)
-    new, tests = [], []
+    new, tests, locked = [], [], locked_patients()
+    case_ids = {evaluation.packet_of(c) for c in evaluation.all_cases()}
     for sr, p in all_requests():
         pid = sr["id"]
         draft = current_draft(pid)
-        row = {"id": pid, "patient": patient_view(p) if p else {"name": "?", "id": None},
-               "service": name(sr.get("code")), "date": sr.get("authoredOn", "")[:10],
-               "test_case": sr.get("subject", {}).get("reference") in TEST_PATIENTS,
+        row = {"id": pid, "patient": patient_view(p, locked) if p else {"name": "?", "id": None},
+               "service": name(sr.get("code")), "cpt": (sr.get("code", {}).get("coding") or [{}])[0].get("code"),
+               "date": sr.get("authoredOn", "")[:10], "test_case": pid in case_ids,
                "draft_decision": (draft or {}).get("decision"), "draft_error": (draft or {}).get("error"),
                "citation_problems": sum(bool(a["problems"]) for a in ((draft or {}).get("answers") or {}).values()),
                "status": status_label(draft, review_state(events.get(pid, []), draft)), "queue": queue_state(pid)}
@@ -642,21 +687,25 @@ def list_packets(request):
 def get_packet(request):
     pid = packet_id_or_none(request)
     sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
-    if sr is None or not mcp_server.is_mri_request(sr):
+    current = mcp_server.request_policy(sr) if sr else None
+    if current is None:
         return error("No such packet.", 404)
-    if request.query_params.get("opened"):
-        log(request.state.user["username"], "open_packet", pid)
+    for flag, action in (("opened", "open_packet"), ("print", "print_packet")):
+        if request.query_params.get(flag):
+            log(request.state.user["username"], action, pid)
     req = mcp_server.get_request(f"ServiceRequest/{pid}")
     draft = current_draft(pid)
+    policy = (draft_policy(draft) if draft else None) or current
     events = packet_events(pid)
     review = review_state(events, draft)
     if draft and len(review["answers"]) == len(draft.get("answers") or {}) > 0:
-        review["outcome"] = decide({c: a["status"] for c, a in review["answers"].items()})
+        review["outcome"] = decide({c: a["status"] for c, a in review["answers"].items()}, policy["approve_if"])
     patient = mcp_server._read(req["patient"]) or {"id": req["patient"].split("/")[1]}
     return {
-        "id": pid, "request": req, "patient": patient_view(patient), "policy": mcp_server.get_policy(),
+        "id": pid, "request": req, "patient": patient_view(patient), "policy": policy,
+        "current_policy_version": current["version"], "test_case": test_case_of(pid),
         "draft": draft, "review": review, "queue": queue_state(pid), "removed": entered_in_error(sr),
-        "stale": bool(draft and chart_changed_since(req["patient"], draft.get("created"))),
+        "stale": staleness(draft, req["patient"]),
         "records": cited_records(draft, req["patient"], day(req["request_date"])) if draft else {},
         "audit": [e | {"detail": json.loads(e["detail"])} for e in reversed(events)]}
 
@@ -732,30 +781,221 @@ def decide_packet(request, body):
     if action == "send_back_packet" and not note:
         return error("Say what is missing.", 400)
     patient_ref, username = packet_patient(pid), request.state.user["username"]
-    if action == "approve_packet" and chart_changed_since(patient_ref, draft.get("created")):
-        return error("The chart changed after Claude drafted this packet. Ask Claude to redraft before approving.", 409)
+    if action == "approve_packet" and (why := staleness(draft, patient_ref)):
+        return error(f"{why} Ask Claude to redraft before approving.", 409)
     self_entered = bool(query(
         "SELECT 1 FROM audit WHERE username = ? AND action IN (%s) AND json_extract(detail, '$.patient') = ? LIMIT 1"
         % ",".join("?" * len(CHART_ACTIONS)), (username, *CHART_ACTIONS, patient_ref)))
     log(username, action, pid, draft=draft["id"], note=note, self_entered=self_entered,
-        outcome=decide({c: a["status"] for c, a in review["answers"].items()}))
+        outcome=decide({c: a["status"] for c, a in review["answers"].items()}, draft_policy(draft)["approve_if"]))
     return {"ok": True}
 
 
 def run_agent(request, body):
     pid = packet_id_or_none(request)
     sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
-    if sr is None or not mcp_server.is_mri_request(sr) or entered_in_error(sr):
+    if sr is None or not mcp_server.request_policy(sr) or entered_in_error(sr):
         return error("No such packet.", 404)
     if not enqueue(pid, request.state.user["username"]):
         return error("This packet is already waiting for Claude or being drafted.", 409)
     return {"queue": queue_state(pid)}
 
 
+# ---------- test cases and evaluation runs ----------
+
+TEST_LOCK = threading.Lock()
+
+
+def label_test_case(request, body):
+    """Mark a packet as a test case with the correct answer to every criterion, or change its labels. Each cited
+    record must be one of the patient's own, and the patient's chart is locked while the case exists."""
+    pid = packet_id_or_none(request)
+    sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
+    policy = mcp_server.request_policy(sr) if sr and not entered_in_error(sr) else None
+    if policy is None:
+        return error("No such packet.", 404)
+    if any(evaluation.packet_of(c) == pid for c in evaluation.file_cases()):
+        return error("This test case comes from eval/cases.json; change it there.", 400)
+    summary = str(body.get("summary") or "").strip()[:300]
+    if not summary:
+        return error("Describe the case in one line.", 400)
+    given = body.get("expected") if isinstance(body.get("expected"), dict) else {}
+    expected = {}
+    for c in policy["criteria"]:
+        e = given.get(c["id"]) if isinstance(given.get(c["id"]), dict) else {}
+        cites = e.get("citations") if isinstance(e.get("citations"), list) else []
+        cites = list(dict.fromkeys(str(x).strip() for x in cites if str(x).strip()))[:20]
+        if e.get("status") not in STATUSES:
+            return error(f"{c['id']}: choose the correct answer.", 400)
+        if problems := mcp_server.check_answer(f"ServiceRequest/{pid}", c["id"], e["status"], cites)["problems"]:
+            return error(f"{c['id']}: {'; '.join(problems)}", 400)
+        expected[c["id"]] = {"status": e["status"], "citations": cites}
+    username = request.state.user["username"]
+    case = {"id": pid, "request": f"ServiceRequest/{pid}", "patient": sr["subject"]["reference"], "summary": summary,
+            "source": "app", "policy": {"cpt": policy["cpt"], "version": policy["version"]},
+            "approve_if": policy["approve_if"], "expected": expected, "labeled_by": username, "labeled_at": now()}
+    with TEST_LOCK:
+        evaluation.save_app_cases([c for c in evaluation.app_cases() if c["id"] != pid] + [case])
+    log(username, "label_test_case", pid, patient=case["patient"], summary=summary,
+        labels={k: v["status"] for k, v in expected.items()})
+    return {"ok": True}
+
+
+def remove_test_case(request, body):
+    pid = packet_id_or_none(request)
+    with TEST_LOCK:
+        cases = evaluation.app_cases()
+        if not any(c["id"] == pid for c in cases):
+            return error("This packet is not a test case made in the app.", 404)
+        evaluation.save_app_cases([c for c in cases if c["id"] != pid])
+    log(request.state.user["username"], "remove_test_case", pid)
+    return {"ok": True}
+
+
+EVAL_LOCK = threading.Lock()
+EVAL = {}  # the evaluation run in progress: run, total, done, by, which, stop
+
+
+def eval_status():
+    with EVAL_LOCK:
+        if not EVAL:
+            return None
+        return {k: EVAL[k] for k in ("run", "total", "done", "by", "which")} | {"stopping": EVAL["stop"].is_set()}
+
+
+def start_eval(request, body):
+    """Claude answers every chosen test case in a new run, two at a time, on the Claude plan; one run at a time."""
+    load = {"all": evaluation.all_cases, "app": evaluation.app_cases, "file": evaluation.file_cases}.get(body.get("cases"))
+    if not load:
+        return error("Choose which test cases to run.", 400)
+    cases, username = load(), request.state.user["username"]
+    if not cases:
+        return error("There are no test cases of that kind yet.", 400)
+    name = f"eval-{datetime.now():%Y%m%d-%H%M%S}"
+    with EVAL_LOCK:
+        if EVAL:
+            return error("An evaluation is already running.", 409)
+        EVAL.update(run=name, total=len(cases), done=0, by=username, which=body["cases"], stop=threading.Event())
+        log(username, "eval_started", run=name, which=body["cases"], cases=len(cases), model=agent.DEFAULT_MODEL)
+        threading.Thread(target=_run_eval, args=(name, cases, username, EVAL["stop"]), daemon=True).start()
+    return {"running": eval_status()}
+
+
+def _run_eval(name, cases, username, stop):
+    def progress(case, result):
+        with EVAL_LOCK:
+            EVAL["done"] += 1
+    try:
+        s = evaluation.run(name, cases, agent.DEFAULT_MODEL, stop=stop, progress=progress)
+        log(username, "eval_finished", run=name, scored=s["cases_scored"], not_scored=len(s["not_scored"]),
+            accuracy=s["answers"]["accuracy"], stopped=stop.is_set())
+    except Exception as err:  # noqa: BLE001 - recorded, so people see why the run has no score
+        log(username, "eval_finished", run=name, error=f"{type(err).__name__}: {err}")
+    finally:
+        with EVAL_LOCK:
+            EVAL.clear()
+
+
+def stop_eval(request, body):
+    with EVAL_LOCK:
+        if not EVAL:
+            return error("No evaluation is running.", 409)
+        EVAL["stop"].set()
+        run = EVAL["run"]
+    log(request.state.user["username"], "eval_stopped", run=run)
+    return {"ok": True}
+
+
 def eval_runs(request):
     runs = sorted(agent.RUNS.glob("*/score.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    active = {cpt: policies.active(cpt) for cpt in policies.services()}
+    cases = [c | {"service": (active.get(c["policy"]["cpt"]) or {}).get("service"),
+                  "policy_changed": (active.get(c["policy"]["cpt"]) or {}).get("version") != c["policy"]["version"]}
+             for c in evaluation.all_cases()]
     return {"runs": [json.loads(p.read_text(encoding="utf-8")) | {"saved": datetime.fromtimestamp(
-        p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")} for p in runs]}
+        p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")} for p in runs],
+            "running": eval_status(), "cases": cases}
+
+
+# ---------- coverage policies ----------
+
+def policy_meta(v):
+    return {k: v.get(k) for k in ("version", "status", "authors", "created_at", "edited_at", "approved_by",
+                                  "approved_at", "discarded_by", "discarded_at")}
+
+
+def list_policies(request):
+    out = []
+    for cpt, vs in policies.services().items():
+        if not vs:
+            continue
+        active = next((v for v in reversed(vs) if v["status"] == "approved"), None)
+        out.append({"cpt": cpt, "service": (active or vs[-1])["policy"]["service"],
+                    "active": active["version"] if active else None, "latest": vs[-1]["version"],
+                    "draft": next((v["version"] for v in vs if v["status"] == "draft"), None),
+                    "versions": [policy_meta(v) for v in vs]})
+    return {"policies": out}
+
+
+def get_policy_version(request):
+    cpt, version = request.path_params["cpt"], request.path_params["version"]
+    v = policies.get(cpt, version)
+    if v is None:
+        return error("No such policy version.", 404)
+    vs = policies.versions(cpt)
+    return v | {"cpt": cpt, "latest": vs[-1]["version"], "versions": [policy_meta(x) for x in vs],
+                "active": next((x["version"] for x in reversed(vs) if x["status"] == "approved"), None)}
+
+
+def save_policy(request, body):
+    base, username = body.get("base_version"), request.state.user["username"]
+    v = policies.save_draft(body.get("policy"), username, base if isinstance(base, int) else None)
+    cpt = v["policy"]["cpt"]
+    log(username, "save_policy_draft", cpt=cpt, version=v["version"], service=v["policy"]["service"])
+    return {"cpt": cpt, "version": v["version"]}
+
+
+def approve_policy(request, body):
+    cpt, version, username = request.path_params["cpt"], request.path_params["version"], request.state.user["username"]
+    v = policies.approve(cpt, version, username)
+    log(username, "approve_policy", cpt=cpt, version=version, service=v["policy"]["service"],
+        self_approved=v["self_approved"])
+    return {"ok": True}
+
+
+def discard_policy(request, body):
+    cpt, version, username = request.path_params["cpt"], request.path_params["version"], request.state.user["username"]
+    v = policies.discard(cpt, version, username)
+    log(username, "discard_policy", cpt=cpt, version=version, service=v["policy"]["service"])
+    return {"ok": True}
+
+
+def _flat(text):
+    """Text compared loosely: case, spacing, curly quotes and dashes ignored."""
+    table = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
+    return " ".join(str(text).translate(table).split()).casefold()
+
+
+def policy_from_text(request, body):
+    """Claude turns pasted policy text into a draft checklist, which is returned for the editor and not saved.
+    Each criterion must quote the sentence it rests on; the quote is checked word for word against the text."""
+    text = str(body.get("text") or "").strip()
+    if len(text) < 200:
+        return error("Paste the policy text: at least a paragraph.", 400)
+    if len(text) > 60000:
+        return error("The text is too long (at most 60,000 characters). Paste the section for one service.", 400)
+    source = {"name": str(body.get("source_name") or "").strip()[:300], "url": str(body.get("source_url") or "").strip()[:500]}
+    try:
+        draft = agent.draft_policy(text)
+    except agent.AgentError as err:
+        return error(f"Claude could not draft the rules: {err}", 502)
+    flat = _flat(text)
+    quotes = {str(c.get("id")): bool(_flat(c.get("source_quote") or "")) and _flat(c.get("source_quote")) in flat
+              for c in (draft.get("criteria") if isinstance(draft.get("criteria"), list) else []) if isinstance(c, dict)}
+    draft["sources"] = [source]
+    log(request.state.user["username"], "policy_from_text", chars=len(text), source=source["name"],
+        criteria=len(quotes), quotes_found=sum(quotes.values()))
+    return {"policy": draft, "quotes": quotes}
 
 
 def audit_log(request):
@@ -765,6 +1005,10 @@ def audit_log(request):
 
 async def tool_error(request, exc):
     return error(str(exc), 502 if "cannot reach" in str(exc) else 400)
+
+
+async def policy_error(request, exc):
+    return error(str(exc), 409 if isinstance(exc, policies.PolicyConflict) else 400)
 
 
 @asynccontextmanager
@@ -793,10 +1037,18 @@ app = Starlette(
         api("/api/packets/{packet}/review", review_answer, "review", "POST"),
         api("/api/packets/{packet}/decision", decide_packet, "review", "POST"),
         api("/api/packets/{packet}/run", run_agent, "draft", "POST"),
-        api("/api/eval", eval_runs), api("/api/audit", audit_log),
+        api("/api/packets/{packet}/test-case", label_test_case, "review", "POST"),
+        api("/api/packets/{packet}/test-case/remove", remove_test_case, "review", "POST"),
+        api("/api/policies", list_policies), api("/api/policies", save_policy, "edit_policy", "POST"),
+        api("/api/policies/from-text", policy_from_text, "edit_policy", "POST"),
+        api("/api/policies/{cpt}/{version:int}", get_policy_version),
+        api("/api/policies/{cpt}/{version:int}/approve", approve_policy, "approve_policy", "POST"),
+        api("/api/policies/{cpt}/{version:int}/discard", discard_policy, "edit_policy", "POST"),
+        api("/api/eval", eval_runs), api("/api/eval/start", start_eval, "run_eval", "POST"),
+        api("/api/eval/stop", stop_eval, "run_eval", "POST"), api("/api/audit", audit_log),
     ],
     middleware=[Middleware(Guard)],
-    exception_handlers={mcp_server.ToolError: tool_error},
+    exception_handlers={mcp_server.ToolError: tool_error, policies.PolicyError: policy_error},
     lifespan=lifespan,
 )
 

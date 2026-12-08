@@ -23,8 +23,20 @@ PROMPT = (
     "Fill the prior-authorization criteria for {request_id} using only the pa-packet tools. "
     "Follow the server instructions. Reply with only a JSON object and no other text, with one entry for "
     "every criterion in the policy, shaped like: "
-    '{{"pain_duration": {{"status": "met", "citations": ["Condition/abc"], "reason": "one sentence"}}}}. '
+    '{{"{first}": {{"status": "met", "citations": ["Condition/abc"], "reason": "one sentence"}}}}. '
     "status is met, not_met or insufficient.")
+POLICY_PROMPT = (
+    "The text on standard input is an insurer's coverage policy or a clinical guideline. Turn its coverage rules for "
+    "one service into a prior-authorization checklist. Use only what the text says: add no rule, number, time "
+    "limit or exception that is not in it, and leave out what it does not cover. Count day limits back from the "
+    "request date and write them as days. Reply with only a JSON object and no other text, shaped like: "
+    '{"cpt": "73721", "service": "short name of the service (CPT code)", "note": "what the checklist leaves out", '
+    '"approve_if": "first_id is met AND (second_id is met OR third_id is met)", "criteria": [{"id": "first_id", '
+    '"question": "one yes/no question", "counts": "optional: what counts", "findings": ["optional list"], '
+    '"met": "when the answer is met", "not_met": "when the records show it is not met", "insufficient": "when the '
+    'records do not settle it", "source_quote": "one sentence copied word for word from the text"}]}. '
+    "IDs use a-z, 0-9 and _. approve_if uses only criterion IDs, 'is met', AND, OR and brackets. Every criterion "
+    "needs a source_quote that appears word for word in the text. Leave cpt empty if the text gives no CPT code.")
 
 
 class AgentError(Exception):
@@ -43,17 +55,14 @@ def claude_exe():
     return path
 
 
-def ask_claude(request_id, model):
-    cmd = [claude_exe(), "-p", PROMPT.format(request_id=request_id),
-           "--mcp-config", str(ROOT / ".mcp.json"), "--strict-mcp-config",
-           "--tools", "",  # no file tools, so Claude cannot open the answer key in eval/
-           "--allowedTools", "mcp__pa-packet", "--output-format", "json", "--model", model]
+def run_claude(args, model, stdin=None, minutes=15):
+    cmd = [claude_exe(), "-p", *args, "--output-format", "json", "--model", model]
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # always the Claude plan
     try:
-        proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=900)
+        proc = subprocess.run(cmd, cwd=ROOT, env=env, input=stdin, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=minutes * 60)
     except subprocess.TimeoutExpired as err:
-        raise AgentError("Claude did not finish within 15 minutes") from err
+        raise AgentError(f"Claude did not finish within {minutes} minutes") from err
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -63,12 +72,35 @@ def ask_claude(request_id, model):
     return out
 
 
+def ask_claude(request_id, model, first_criterion):
+    return run_claude([PROMPT.format(request_id=request_id, first=first_criterion),
+                       "--mcp-config", str(ROOT / ".mcp.json"), "--strict-mcp-config",
+                       "--tools", "",  # no file tools, so Claude cannot open the answer key in eval/
+                       "--allowedTools", "mcp__pa-packet"], model)
+
+
+def draft_policy(text, model=DEFAULT_MODEL):
+    """Claude's reading of pasted policy text as a checklist, not checked or saved: a person corrects it in the
+    policy editor and an admin approves it. No tools and no MCP servers: Claude sees only the text."""
+    out = run_claude([POLICY_PROMPT, "--strict-mcp-config", "--tools", ""], model, stdin=text, minutes=10)
+    try:
+        reply = parse_reply(out.get("result") or "")
+    except ValueError as err:
+        raise AgentError(f"Claude's reply was not a JSON object ({err})") from err
+    if not isinstance(reply, dict):
+        raise AgentError("Claude's reply was not a JSON object")
+    return reply
+
+
 def fill_packet(request_id, model=DEFAULT_MODEL):
     """Claude's answer to every policy criterion, each re-checked here, and the decision they lead to.
     An answer whose citations fail the check counts as insufficient in the decision."""
     started = time.time()
-    out = ask_claude(request_id, model)
-    result = {"request_id": request_id, "model": model,
+    policy = mcp_server.get_policy(request_id)
+    out = ask_claude(request_id, model, policy["criteria"][0]["id"])
+    if mcp_server.get_policy(request_id)["version"] != policy["version"]:
+        raise AgentError("A new version of the policy was approved while Claude was drafting. Ask again.")
+    result = {"request_id": request_id, "model": model, "policy": {"cpt": policy["cpt"], "version": policy["version"]},
               "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "turns": out.get("num_turns"), "seconds": round(time.time() - started)}
     try:
@@ -77,7 +109,7 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
         return result | {"error": f"Claude's reply was not a JSON object ({err})", "error_kind": "reply",
                          "reply": (out.get("result") or "")[:2000]}
     answers = {}
-    for criterion in mcp_server.get_policy()["criteria"]:
+    for criterion in policy["criteria"]:
         cid = criterion["id"]
         a = reply.get(cid) if isinstance(reply, dict) and isinstance(reply.get(cid), dict) else None
         if a is None:
@@ -89,7 +121,7 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
                         "problems": mcp_server.check_answer(request_id, cid, str(status), cites)["problems"]}
     result["answers"] = answers
     result["decision"] = decide({c: a["status"] if not a["problems"] else "insufficient"
-                                 for c, a in answers.items()})
+                                 for c, a in answers.items()}, policy["approve_if"])
     return result
 
 

@@ -79,6 +79,17 @@ class PacketTests(unittest.TestCase):
         self.assertIn("did not finish", next(w for w in s["wrong"] if w["case"] == "c02")["got"]["error"])
         self.assertEqual(score_run(cases[:1], {"c01": good})["answers"]["accuracy"], 1.0)  # the same case alone
 
+    def test_citation_counts(self):
+        case = {"id": "c01", "approve_if": LUMBAR, "expected": {
+            "pain_duration": {"status": "met", "citations": ["Condition/a"]},
+            "red_flag": {"status": "not_met", "citations": ["DocumentReference/n"]}}}
+        got = {"answers": {
+            "pain_duration": {"status": "met", "citations": ["Condition/a", "Encounter/v", "Condition/made-up"],
+                              "problems": ["cited record does not exist: Condition/made-up"]},
+            "red_flag": {"status": "not_met", "citations": ["DocumentReference/n"], "problems": []}}}
+        self.assertEqual(score_run([case], {"c01": got})["citations"],
+                         {"given": 4, "pass_check": 3, "in_labels": 2, "pass_check_rate": 0.75, "in_labels_rate": 0.5})
+
 
 if __name__ == "__main__":
     unittest.main()

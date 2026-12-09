@@ -3,13 +3,21 @@
 It runs Claude Code (`claude -p`) on your Claude plan. No API key is used: one in the environment is removed.
 
     .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri
+    .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri --model ollama:qwen2.5:7b
+
+A model named ollama:<name> is the Phase 4 experiment: a local model served by Ollama (docker-compose.yml, profile
+local-model) gets the same prompt, the same five MCP tools and nothing else, and its answers go through the same
+re-check. Claude stays the reference; the app always uses Claude.
 """
 import argparse
+import asyncio
 import json
 import os
 import shutil
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,6 +27,9 @@ from pa_packet.packet import decide, parse_reply
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / "output" / "runs"
 DEFAULT_MODEL = "sonnet"  # uses less of the plan's usage limit than opus; --model opus to compare
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+LOCAL_TURNS, LOCAL_MINUTES = 30, 20  # Claude needs about 12 turns and under a minute for one packet
+LOCAL_OPTIONS = {"temperature": 0, "num_ctx": 32768}  # a whole chart listing must fit; Ollama's default is far less
 PROMPT = (
     "Fill the prior-authorization criteria for {request_id} using only the pa-packet tools. "
     "Follow the server instructions. Reply with only a JSON object and no other text, with one entry for "
@@ -41,6 +52,11 @@ POLICY_PROMPT = (
 
 class AgentError(Exception):
     """Claude Code could not produce a reply (not installed, usage limit, timeout)."""
+
+
+class ModelGaveUp(AgentError):
+    """The local model used up its turns or time without a final reply: its own failure, counted wrong, while
+    an AgentError (Ollama not running) stops the run."""
 
 
 def claude_exe():
@@ -80,6 +96,61 @@ def ask_claude(request_id, model, first_criterion):
                        "--allowedTools", "mcp__pa-packet"], model)
 
 
+def _ollama_chat(body, deadline):
+    req = urllib.request.Request(f"{OLLAMA}/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=max(deadline - time.time(), 1)) as resp:
+            return json.load(resp)["message"]
+    except TimeoutError:
+        raise ModelGaveUp(f"no final reply within {LOCAL_MINUTES} minutes") from None
+    except urllib.error.HTTPError as err:
+        raise AgentError(f"Ollama refused the request: {err.read().decode(errors='replace')[:300]}") from None
+    except urllib.error.URLError as err:
+        if isinstance(err.reason, TimeoutError):
+            raise ModelGaveUp(f"no final reply within {LOCAL_MINUTES} minutes") from None
+        raise AgentError(f"cannot reach Ollama at {OLLAMA} ({err.reason}); start it with: "
+                         "docker compose --profile local-model up -d ollama") from None
+
+
+async def _turns(client, request_id, name, first_criterion):
+    deadline = time.time() + LOCAL_MINUTES * 60
+    tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                               "parameters": t.input_schema}}
+             for t in (await client.list_tools()).tools]
+    messages = [{"role": "system", "content": client.instructions or ""},
+                {"role": "user", "content": PROMPT.format(request_id=request_id, first=first_criterion)}]
+    for turn in range(1, LOCAL_TURNS + 1):
+        body = {"model": name, "messages": messages, "tools": tools, "stream": False, "options": LOCAL_OPTIONS,
+                "keep_alive": "30m"}
+        reply = await asyncio.to_thread(_ollama_chat, body, deadline)
+        messages.append(reply)
+        if not reply.get("tool_calls"):
+            return {"result": reply.get("content") or "", "num_turns": turn}
+        for call in reply["tool_calls"]:
+            fn = call.get("function") or {}
+            args = fn.get("arguments") if isinstance(fn.get("arguments"), dict) else {}
+            res = await client.call_tool(str(fn.get("name")), args)  # a wrong name or argument comes back as an error
+            messages.append({"role": "tool", "tool_name": fn.get("name"),
+                             "content": "\n".join(getattr(c, "text", "") for c in res.content)})
+    raise ModelGaveUp(f"no final reply within {LOCAL_TURNS} turns")
+
+
+async def _local_loop(request_id, name, first_criterion):
+    from mcp import Client
+    async with Client(mcp_server.server) as client:  # the MCP server in this process: the replies Claude gets
+        try:
+            return await _turns(client, request_id, name, first_criterion)
+        except AgentError as err:  # raised after the client closes, or its task group wraps it in an ExceptionGroup
+            failure = err
+    raise failure
+
+
+def ask_local(request_id, model, first_criterion):
+    """ask_claude's job done by a local model through Ollama, with the same five MCP tools and nothing else."""
+    return asyncio.run(_local_loop(request_id, model.removeprefix("ollama:"), first_criterion))
+
+
 def draft_policy(text, model=DEFAULT_MODEL):
     """Claude's reading of pasted policy text as a checklist, not checked or saved: a person corrects it in the
     policy editor and an admin approves it. No tools and no MCP servers: Claude sees only the text."""
@@ -98,12 +169,16 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
     An answer whose citations fail the check counts as insufficient in the decision."""
     started = time.time()
     policy = mcp_server.get_policy(request_id)
-    out = ask_claude(request_id, model, policy["criteria"][0]["id"])
+    result = {"request_id": request_id, "model": model, "policy": {"cpt": policy["cpt"], "version": policy["version"]},
+              "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    try:
+        out = (ask_local if model.startswith("ollama:") else ask_claude)(request_id, model, policy["criteria"][0]["id"])
+    except ModelGaveUp as err:
+        return result | {"error": f"The model gave no answer: {err}", "error_kind": "reply",
+                         "seconds": round(time.time() - started)}
     if mcp_server.get_policy(request_id)["version"] != policy["version"]:
         raise AgentError("A new version of the policy was approved while Claude was drafting. Ask again.")
-    result = {"request_id": request_id, "model": model, "policy": {"cpt": policy["cpt"], "version": policy["version"]},
-              "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "turns": out.get("num_turns"), "seconds": round(time.time() - started)}
+    result |= {"turns": out.get("num_turns"), "seconds": round(time.time() - started)}
     try:
         reply = parse_reply(out.get("result") or "")
     except ValueError as err:

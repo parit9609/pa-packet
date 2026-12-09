@@ -1,5 +1,6 @@
 # docker compose up -d          FHIR server + Postgres + the app at http://127.0.0.1:8000 (needs .env: .env.example)
 # docker compose up -d fhir     only the FHIR server, for the app run from the venv on SQLite
+# docker compose --profile local-model up -d ollama    a local model, for the Phase 4 experiment
 services:
   fhir:
     image: hapiproject/hapi:v9.0.0-1  # pinned: the version the app and the backups were tested with
@@ -47,6 +48,27 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  ollama:  # Phase 4 experiment only: a local model for scripts/run_eval.py --model ollama:...; the app still uses Claude
+    image: ollama/ollama:0.40.21
+    profiles: ["local-model"]  # docker compose --profile local-model up -d ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_NO_CLOUD: "1"  # local models only: nothing leaves this machine
+      OLLAMA_FLASH_ATTENTION: "1"  # with an 8-bit cache, half the memory for the long context,
+      OLLAMA_KV_CACHE_TYPE: q8_0   # so more of the model fits on a small GPU
+    deploy:
+      resources:
+        reservations:
+          devices:  # an NVIDIA GPU; without one, delete these lines and it runs on the CPU, slowly
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
 volumes:
   fhir-data:
   db-data:
+  ollama-models:

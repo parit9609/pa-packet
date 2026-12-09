@@ -185,5 +185,65 @@ class EvaluationTests(FakeClaude):
         self.assertEqual((score["failed"], score["not_run"]), ([], []))
 
 
+@unittest.skipUnless(READY, "needs the venv")
+class LocalModelTests(unittest.TestCase):
+    """The Ollama backend with a scripted model: the real MCP server in this process, over the fake FHIR server."""
+
+    def setUp(self):
+        from test_mcp_server import FakeFhir, chart
+
+        from pa_packet import agent
+        self.agent, self.sent = agent, []
+        for p in (mock.patch.object(agent.mcp_server, "_get", FakeFhir(chart())),
+                  mock.patch.object(agent.mcp_server.policies, "DIR", Path(tempfile.mkdtemp()) / "policies"),
+                  mock.patch.object(agent, "RUNS", Path(tempfile.mkdtemp()) / "runs")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def model_says(self, *replies):
+        """_ollama_chat that records what the model was sent and answers with the next reply."""
+        replies = list(replies)
+
+        def chat(body, deadline):
+            self.sent.append(json.loads(json.dumps(body)))  # a copy: the messages list grows afterwards
+            return replies.pop(0) if replies else {"role": "assistant", "content": "", "tool_calls": [
+                {"function": {"name": "get_request", "arguments": {"request_id": "ServiceRequest/r1-mri"}}}]}
+        return mock.patch.object(self.agent, "_ollama_chat", chat)
+
+    def test_the_same_tools_and_the_same_check(self):
+        tool = lambda name, **args: {"role": "assistant", "content": "",  # noqa: E731
+                                     "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+        answer = GOOD | {"pain_duration": {"status": "met", "citations": ["Condition/made-up"], "reason": "x"}}
+        with self.model_says(tool("get_policy", request_id="ServiceRequest/r1-mri"), tool("read_file", path="eval/"),
+                             {"role": "assistant", "content": json.dumps(answer)}):
+            r = self.agent.fill_packet("ServiceRequest/r1-mri", "ollama:qwen2.5:7b")
+        first = self.sent[0]
+        self.assertEqual(first["model"], "qwen2.5:7b")
+        self.assertEqual(sorted(t["function"]["name"] for t in first["tools"]),
+                         ["check_answer", "get_policy", "get_request", "read_note", "search_records"])
+        self.assertIn("Read-only access to synthetic patient records", first["messages"][0]["content"])
+        self.assertIn("ServiceRequest/r1-mri", first["messages"][1]["content"])
+        self.assertEqual(first["options"]["temperature"], 0)
+        tool_replies = [m for m in self.sent[2]["messages"] if m["role"] == "tool"]
+        self.assertEqual(json.loads(tool_replies[0]["content"])["cpt"], "72148")  # what the MCP tool returned
+        self.assertIn("Unknown tool: read_file", tool_replies[1]["content"])  # no file tools here either
+        self.assertEqual((r["model"], r["turns"]), ("ollama:qwen2.5:7b", 3))
+        self.assertEqual(r["answers"]["pain_duration"]["problems"], ["cited record does not exist: Condition/made-up"])
+        self.assertEqual(r["decision"], "needs_more_information")  # a made-up citation never counts as met
+
+    def test_a_model_that_never_answers_is_counted_wrong_without_stopping_the_run(self):
+        with mock.patch.object(self.agent, "LOCAL_TURNS", 3), self.model_says():
+            r = self.agent.run_case("ServiceRequest/r1-mri", "t", "ollama:qwen2.5:7b")
+        self.assertEqual(len(self.sent), 3)
+        self.assertEqual(r["error_kind"], "reply")  # not "claude", which would stop the evaluation run
+        self.assertIn("no final reply within 3 turns", r["error"])
+
+    def test_ollama_not_running_stops_the_run(self):
+        with mock.patch.object(self.agent, "OLLAMA", "http://127.0.0.1:9"):
+            r = self.agent.run_case("ServiceRequest/r1-mri", "t", "ollama:qwen2.5:7b")
+        self.assertEqual(r["error_kind"], "claude")
+        self.assertIn("cannot reach Ollama", r["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

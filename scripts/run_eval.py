@@ -53,6 +53,9 @@ for crit, t in score["by_criterion"].items():
     print(f"  {crit:18} {t['correct']}/{t['total']}")
 print(f"decisions correct: {d['correct']}/{d['total']} ({d['accuracy']})")
 print(f"answers with citation problems: {score['answers_with_citation_problems']}")
+c = score["citations"]
+print(f"citations: {c['given']} given, {c['pass_check']} pass the check ({c['pass_check_rate']}), "
+      f"{c['in_labels']} are records the labels cite ({c['in_labels_rate']})")
 for w in score["wrong"]:
     got = w["got"]
     print(f"  WRONG {w['case']} {w['criterion']}: expected {w['expected']['status']} {w['expected']['citations']}, "

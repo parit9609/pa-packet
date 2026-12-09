@@ -101,6 +101,7 @@ def score_run(cases, results):
     be read is wrong on every criterion and in its decision, so a failure lowers the score instead of leaving it out."""
     by_criterion, wrong, failed, not_run = {}, [], [], []
     decisions_ok = problem_answers = 0
+    cites = {"given": 0, "pass_check": 0, "in_labels": 0}
     for case in cases:
         result = results.get(case["id"])
         if result is None:
@@ -116,6 +117,11 @@ def score_run(cases, results):
             tally["correct"] += ok
             tally["total"] += 1
             problem_answers += bool(got and got.get("problems"))
+            for c in (got or {}).get("citations") or []:
+                cites["given"] += 1
+                cites["pass_check"] += not any(p.startswith("cited record") and p.endswith(f": {c}")
+                                               for p in got.get("problems") or [])
+                cites["in_labels"] += c in expected["citations"]
             if not ok:
                 wrong.append({"case": case["id"], "request": case.get("request"), "criterion": crit, "expected": expected,
                               "got": got or {"error": result.get("error")}})
@@ -130,5 +136,9 @@ def score_run(cases, results):
         "decisions": {"correct": decisions_ok, "total": len(cases),
                       "accuracy": round(decisions_ok / len(cases), 3) if cases else None},
         "answers_with_citation_problems": problem_answers,
+        # pass_check: the record exists, is this patient's and is not entered in error. in_labels: one of the
+        # records the hand label cites; the labels list the main evidence, not every record that supports it.
+        "citations": cites | {f"{k}_rate": round(cites[k] / cites["given"], 3) if cites["given"] else None
+                              for k in ("pass_check", "in_labels")},
         "wrong": wrong,
     }

@@ -5,6 +5,8 @@ stopped by the plan's usage limit resumes where it left off.
 
     .venv/Scripts/python scripts/run_eval.py --run baseline                  # every test case
     .venv/Scripts/python scripts/run_eval.py --run baseline --cases c01,c07  # some cases
+    .venv/Scripts/python scripts/run_eval.py --run baseline --cases file     # the 69 in eval/cases.json
+    .venv/Scripts/python scripts/run_eval.py --run local --model ollama:qwen2.5:7b --workers 1 --cases file
     .venv/Scripts/python scripts/run_eval.py --run baseline --score-only     # score what is saved
 """
 import argparse
@@ -19,7 +21,7 @@ from pa_packet.agent import DEFAULT_MODEL  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--run", required=True, help="name of the run folder in output/runs")
-ap.add_argument("--cases", help="comma-separated case ids; default all")
+ap.add_argument("--cases", help="comma-separated case ids, or file for those in eval/cases.json; default all")
 ap.add_argument("--model", default=DEFAULT_MODEL)
 ap.add_argument("--workers", type=int, default=2)
 ap.add_argument("--score-only", action="store_true")
@@ -28,7 +30,9 @@ if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", args.run):
     sys.exit("--run may use letters, digits, - and _ only")
 
 cases = evaluation.all_cases()
-if args.cases:
+if args.cases == "file":
+    cases = evaluation.file_cases()
+elif args.cases:
     wanted = set(args.cases.split(","))
     if wanted - {c["id"] for c in cases}:
         sys.exit(f"unknown cases: {sorted(wanted - {c['id'] for c in cases})}")

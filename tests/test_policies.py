@@ -56,14 +56,23 @@ class PolicyTests(unittest.TestCase):
             policies.save_draft(new, "sam", 1)
         policies.save_draft(new, "alice", 2)  # editing the open draft
         self.assertEqual(policies.get("73721", 2)["authors"], ["alice", "rita"])
-        v = policies.approve("73721", 2, "alice")
-        self.assertTrue(v["self_approved"])
+        policies.approve("73721", 2, "bob")
         self.assertEqual(policies.active("73721")["criteria"][0]["met"], new["criteria"][0]["met"])
         self.assertEqual(policies.get("73721", 1)["status"], "approved")  # old versions stay readable
         with self.assertRaises(PolicyConflict):
-            policies.approve("73721", 2, "alice")
+            policies.approve("73721", 2, "bob")
         self.assertEqual(policies.save_draft(new, "rita", 2)["version"], 3)
         policies.discard("73721", 3, "rita")
+        self.assertEqual(policies.active("73721")["version"], 2)
+
+    def test_the_author_cannot_approve_their_own_draft(self):
+        new = copy.deepcopy(KNEE)
+        new["criteria"][0]["met"] = "A knee X-ray 0 to 90 days before the request."
+        policies.save_draft(new, "alice", 1)  # user A drafts
+        with self.assertRaisesRegex(PolicyError, "another admin must approve it"):
+            policies.approve("73721", 2, "alice")  # user A cannot approve it
+        self.assertEqual((policies.get("73721", 2)["status"], policies.active("73721")["version"]), ("draft", 1))
+        self.assertEqual(policies.approve("73721", 2, "bob")["approved_by"], "bob")  # user B can
         self.assertEqual(policies.active("73721")["version"], 2)
 
     def test_new_service(self):

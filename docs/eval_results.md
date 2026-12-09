@@ -15,6 +15,9 @@ decision is the policy's `approve_if` rule applied to the four answers.
 
 The two runs gave the same status on all 176 answers.
 
+**Caveat:** the labels were written with Claude and no clinician has reviewed them yet, so 100% shows
+consistency with the labeler, not accuracy (see Week 7 below).
+
 ## Checks that the score is real
 - The session logs of all 90 Claude runs (both full runs plus two single-case tests) show only the five
   pa-packet tools: 590 `search_records`, 148 `read_note`, 90 `get_request`, 90 `get_policy` and 360
@@ -51,6 +54,9 @@ To fill the gaps above, 25 cases were added to `eval/cases.json`, and Opus was r
 |---|---|---|---|---|---|---|
 | hard-sonnet | Sonnet | the 25 new ones | 84/84 | 25/25 | 0 | 17–27 s |
 | opus | Opus | all 71 (69 from the file, 2 marked in the app) | 267/267 | 71/71 | 0 | 19–33 s |
+
+**Caveat:** Claude wrote these labels too and no clinician has reviewed them yet, so 100% shows consistency,
+not accuracy.
 
 All 25 new cases load on their own Synthea patients, and `scripts/check_mcp_server.py` passes on all 69 file
 cases. The 44 earlier cases kept their patients.

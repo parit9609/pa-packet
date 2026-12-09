@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-READY = importlib.util.find_spec("starlette") and importlib.util.find_spec("mcp")
+READY = all(importlib.util.find_spec(m) for m in ("starlette", "mcp", "pyotp"))
 
 ANSWERS = {c: {"status": s, "citations": [f"Encounter/{c}"], "reason": "", "problems": []} for c, s in
            {"pain_duration": "met", "conservative_care": "met", "recent_evaluation": "met", "red_flag": "not_met"}.items()}
@@ -34,7 +34,9 @@ class WebTests(unittest.TestCase):
                   mock.patch.object(web, "packet_patient", lambda pid: PATIENT),
                   mock.patch.object(web.policies, "DIR", tmp / "policies"),
                   mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json"),
-                  mock.patch.object(web, "FILE_TEST_PATIENTS", {PATIENT})):  # as output/cases/manifest.json says
+                  mock.patch.object(web, "FILE_TEST_PATIENTS", {PATIENT}),  # as output/cases/manifest.json says
+                  mock.patch.object(web, "LOGIN_LIMIT", web.RateLimit(20)),  # fresh counts: tests do not add up
+                  mock.patch.object(web, "WRITE_LIMIT", web.RateLimit(120))):
             p.start()
             self.addCleanup(p.stop)
         web.init_db()
@@ -67,6 +69,47 @@ class WebTests(unittest.TestCase):
         for _ in range(5):
             self.login(password="wrong password")
         self.assertEqual(self.login().status_code, 429)
+
+    def test_sign_in_attempts_are_rate_limited_by_address(self):
+        with mock.patch.object(self.web, "LOGIN_LIMIT", self.web.RateLimit(3)):
+            for name in ("x1", "x2", "x3"):  # three different accounts, so no per-account lock starts
+                self.assertEqual(self.login(name, "wrong password").status_code, 401)
+            r = self.login()  # right password, but the address used up its attempts
+            self.assertEqual(r.status_code, 429)
+            self.assertIn("Too many sign-in attempts", r.json()["error"])
+
+    def test_writes_are_rate_limited_per_user(self):
+        self.login()
+        with mock.patch.object(self.web, "WRITE_LIMIT", self.web.RateLimit(2)):
+            codes = [self.review("red_flag", "not_met").status_code for _ in range(3)]
+        self.assertNotIn(429, codes[:2])
+        self.assertEqual(codes[2], 429)
+        self.assertEqual(self.client.get("/api/me").status_code, 200)  # reading is not limited
+
+    def test_rate_limit_window_starts_again(self):
+        limit = self.web.RateLimit(1, window=60)
+        with mock.patch.object(self.web.time, "monotonic", side_effect=[0, 1, 61]):
+            self.assertEqual([limit.allow("a"), limit.allow("a"), limit.allow("a")], [True, False, True])
+
+    def test_idle_sessions_end_after_30_minutes(self):
+        self.login()
+        back = lambda minutes: self.web.query("UPDATE sessions SET last_seen = last_seen - ?", (minutes * 60,))
+        back(29)
+        self.assertEqual(self.client.get("/api/me").status_code, 200)  # still active, and this counts as activity
+        back(29)
+        self.assertEqual(self.client.get("/api/me").status_code, 200)  # 58 minutes in, but never 30 idle
+        back(31)
+        self.assertEqual(self.client.get("/api/me").status_code, 401)
+        self.assertEqual(self.client.get("/app", follow_redirects=False).status_code, 303)
+
+    def test_the_session_cookie_is_secure_over_https_only(self):
+        from starlette.testclient import TestClient
+
+        def flags(base):
+            r = TestClient(self.web.app, base_url=base).post("/api/login", json={"username": "alice", "password": PASSWORD})
+            return {f.strip().lower() for f in r.headers["set-cookie"].split(";")[1:]}
+        self.assertIn("secure", flags("https://testserver"))
+        self.assertNotIn("secure", flags("http://testserver"))  # local http://127.0.0.1 keeps working
 
     def test_writes_must_be_json(self):
         self.login()
@@ -154,7 +197,7 @@ class WebTests(unittest.TestCase):
         for a in ("user_added", "password_changed", "role_changed", "user_disabled", "user_enabled", "password_reset"):
             self.assertIn(a, actions)
 
-    def test_old_databases_get_roles(self):
+    def test_old_accounts_are_not_made_admins(self):
         old = sqlite3.connect(self.web.DB.parent / "old.db")
         old.execute("CREATE TABLE users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL)")
         old.execute("INSERT INTO users VALUES ('reviewer', x'00', x'00')")
@@ -163,7 +206,7 @@ class WebTests(unittest.TestCase):
         with mock.patch.object(self.web, "DB", self.web.DB.parent / "old.db"):
             self.web.init_db()
             self.assertEqual(self.web.query("SELECT role, must_change, disabled FROM users"),
-                             [{"role": "admin", "must_change": 0, "disabled": 0}])
+                             [{"role": "viewer", "must_change": 0, "disabled": 0}])  # an admin must promote it
 
     def test_policy_roles_versions_and_stale_drafts(self):
         lumbar = json.loads((ROOT / "criteria/lumbar_mri_sample.json").read_text(encoding="utf-8"))
@@ -191,7 +234,11 @@ class WebTests(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         self.assertIn("Version 2 of the policy", r.json()["error"])
         approval = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'approve_policy'")[0]["detail"])
-        self.assertEqual((approval["version"], approval["self_approved"]), (2, False))
+        self.assertEqual(approval["version"], 2)
+        self.assertEqual(save(2).json(), {"cpt": "72148", "version": 3})  # alice writes version 3...
+        r = self.client.post("/api/policies/72148/3/approve", json={})
+        self.assertEqual(r.status_code, 400)  # ...so she cannot approve it
+        self.assertIn("another admin must approve it", r.json()["error"])
 
     def test_test_cases_are_labelled_checked_and_lock_the_chart(self):
         def read(ref):
@@ -277,6 +324,18 @@ class WebTests(unittest.TestCase):
         secret = base64.b32encode(b"12345678901234567890").decode()  # RFC 6238's test key
         self.assertEqual(self.web.totp(secret, 59 // 30), "287082")  # its SHA-1 code at 59 s, last 6 digits
         self.assertEqual(self.web.totp(secret, 1111111109 // 30), "081804")
+
+    def test_two_step_codes_valid_expired_and_replayed(self):
+        secret, step = base64.b32encode(b"12345678901234567890").decode(), 1111111109 // 30  # RFC 6238's test key
+        at = lambda t: mock.patch.object(self.web.time, "time", return_value=t)
+        with at(1111111109):
+            self.assertEqual(self.web.totp_step(secret, "081804", 0), step)  # valid
+            self.assertIsNone(self.web.totp_step(secret, "081804", step))  # replayed: its step is used up
+            self.assertIsNone(self.web.totp_step(secret, "81804", 0))  # not 6 digits
+        with at(1111111109 + 30):
+            self.assertEqual(self.web.totp_step(secret, "081804", 0), step)  # 30 s late still counts, for clock drift
+        with at(1111111109 + 90):
+            self.assertIsNone(self.web.totp_step(secret, "081804", 0))  # expired
 
     def test_two_step_sign_in(self):
         web, code = self.web, lambda secret, ahead=0: web.totp(secret, int(time.time()) // 30 + ahead)

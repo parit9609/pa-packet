@@ -7,7 +7,6 @@ records; Claude's tools stay read-only.
     .venv/Scripts/python -m pa_packet.web                  # serves http://127.0.0.1:8000
 """
 import argparse
-import base64
 import getpass
 import hashlib
 import hmac
@@ -15,7 +14,6 @@ import json
 import re
 import secrets
 import sqlite3
-import struct
 import sys
 import threading
 import time
@@ -27,6 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import pyotp
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -48,6 +47,7 @@ SYNTHEA = ROOT / "output" / "synthea" / "out" / "fhir"
 MANIFEST = ROOT / "output" / "cases" / "manifest.json"
 COOKIE = "pa_session"
 SESSION_SECONDS = 8 * 3600
+IDLE_SECONDS = 30 * 60  # a session also ends after 30 minutes without a request
 USERNAME = re.compile(r"[a-z0-9_.-]{2,32}")
 FHIR_ID = re.compile(r"[A-Za-z0-9\-.]{1,64}")
 STATUSES = ("met", "not_met", "insufficient")
@@ -65,7 +65,8 @@ LEGACY_POLICY = {"cpt": "72148", "version": 1}  # drafts from before policies ha
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
     role TEXT NOT NULL DEFAULT 'viewer', must_change INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires REAL NOT NULL,
+    last_seen REAL NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, username TEXT,
     action TEXT NOT NULL, case_id TEXT, detail TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
@@ -88,14 +89,18 @@ def init_db():
     with closing(sqlite3.connect(DB)) as con, con:
         con.executescript(SCHEMA)
         cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
-        if "role" not in cols:  # accounts from before roles were made on the command line, so they are admins
+        if "role" not in cols:  # accounts from before roles stay viewers until an admin (or adduser) promotes them
             con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'")
-            con.execute("UPDATE users SET role = 'admin'")
+            if con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+                print("Accounts from before roles are viewers now. Make an admin with: "
+                      "python -m pa_packet.web adduser NAME", file=sys.stderr)
         for col, kind in (("must_change", "INTEGER NOT NULL DEFAULT 0"), ("disabled", "INTEGER NOT NULL DEFAULT 0"),
                           ("totp_secret", "TEXT"), ("totp_pending", "TEXT"), ("totp_last", "INTEGER NOT NULL DEFAULT 0"),
                           ("totp_required", "INTEGER NOT NULL DEFAULT 0")):
             if col not in cols:  # two-step sign-in: the app's secret, one being set up, the last code used, required
                 con.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
+        if "last_seen" not in {r[1] for r in con.execute("PRAGMA table_info(sessions)")}:  # older sessions: sign in again
+            con.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
 
 
 def now():
@@ -116,12 +121,18 @@ def token_hash(token):
 
 
 def session_user(request):
+    """The signed-in user, or None once the session is 8 hours old or has been idle for 30 minutes. A page that
+    polls while Claude works (a queued packet, a running evaluation) keeps its session alive until the work ends."""
     token = request.cookies.get(COOKIE)
     if not token:
         return None
+    t, now_ = token_hash(token), time.time()
     rows = query("SELECT u.username, u.role, u.must_change, u.totp_secret IS NOT NULL AS two_step, "
                  "u.totp_required AS two_step_required FROM sessions s JOIN users u ON u.username = s.username "
-                 "WHERE s.token_hash = ? AND s.expires > ? AND u.disabled = 0", (token_hash(token), time.time()))
+                 "WHERE s.token_hash = ? AND s.expires > ? AND s.last_seen > ? AND u.disabled = 0",
+                 (t, now_, now_ - IDLE_SECONDS))
+    if rows:  # at most one write a minute per session
+        query("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?", (now_, t, now_ - 60))
     return rows[0] if rows else None
 
 
@@ -146,10 +157,8 @@ def too_many_failures(username):
 
 
 def totp(secret, step):
-    """The 6-digit code of a 30-second time step, as authenticator apps make it (RFC 6238)."""
-    mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), "sha1").digest()
-    offset = mac[-1] & 15
-    return f"{(int.from_bytes(mac[offset:offset + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+    """The 6-digit code of a 30-second time step, as authenticator apps make it (RFC 6238, by pyotp)."""
+    return pyotp.TOTP(secret).generate_otp(step)
 
 
 def totp_step(secret, code, last_step):
@@ -160,7 +169,7 @@ def totp_step(secret, code, last_step):
         return None
     now_step = int(time.time()) // 30
     return next((s for s in (now_step - 1, now_step, now_step + 1)
-                 if s > last_step and hmac.compare_digest(totp(secret, s), code)), None)
+                 if s > last_step and pyotp.utils.strings_equal(totp(secret, s), code)), None)
 
 
 def active_admins():
@@ -366,6 +375,33 @@ def error(message, status):
     return JSONResponse({"error": message}, status_code=status)
 
 
+class RateLimit:
+    """At most `limit` requests per key in each `window` seconds. Counted in this process's memory with the standard
+    library only, so the counts reset when the app restarts."""
+
+    def __init__(self, limit, window=60):
+        self.limit, self.window, self.counts, self.lock = limit, window, {}, threading.Lock()
+
+    def allow(self, key):
+        now_ = time.monotonic()
+        with self.lock:
+            if len(self.counts) > 10_000:  # forget finished windows, so many addresses cannot fill memory
+                self.counts = {k: v for k, v in self.counts.items() if now_ - v[0] < self.window}
+            start, n = self.counts.get(key, (now_, 0))
+            if now_ - start >= self.window:
+                start, n = now_, 0
+            if n >= self.limit:
+                return False
+            self.counts[key] = (start, n + 1)
+            return True
+
+
+# Sign-in attempts a minute from one address, on top of the 5-failures lock per account. Behind a proxy on this
+# machine, uvicorn takes the address from X-Forwarded-For; every visitor of one proxy may then share an address.
+LOGIN_LIMIT = RateLimit(20)
+WRITE_LIMIT = RateLimit(120)  # changes (POSTs) a minute by one signed-in user
+
+
 async def json_body(request):
     try:
         body = await request.json()
@@ -388,13 +424,16 @@ def api(path, fn, perm=None, method="GET"):
 
 class Guard(BaseHTTPMiddleware):
     """Signed-in users only for /api, a new password first after a reset, JSON-only writes (with the SameSite
-    cookie this blocks cross-site form posts), and security headers on every response."""
+    cookie this blocks cross-site form posts), rate limits on sign-in and writes, and security headers on every
+    response."""
 
     async def dispatch(self, request, call_next):
         path = request.url.path
         if path.startswith("/api/"):
             if request.method == "POST" and not request.headers.get("content-type", "").startswith("application/json"):
                 return error("send JSON", 415)
+            if path == "/api/login" and not LOGIN_LIMIT.allow(request.client.host if request.client else ""):
+                return error("Too many sign-in attempts from your address. Wait a minute and try again.", 429)
             user = request.state.user = session_user(request)
             if path != "/api/login":
                 if not user:
@@ -404,6 +443,8 @@ class Guard(BaseHTTPMiddleware):
                 if user["two_step_required"] and not user["two_step"] and not (
                         path in ("/api/me", "/api/logout") or path.startswith("/api/account/")):
                     return error("Set up two-step sign-in first (My account).", 403)
+                if request.method == "POST" and not WRITE_LIMIT.allow(user["username"]):
+                    return error("Too many changes in a short time. Wait a minute and try again.", 429)
         response = await call_next(request)
         response.headers.update({
             "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -445,20 +486,29 @@ def login(request, body):
                                      (step, username, step)):
             log(username, "login_failed", reason="wrong two-step code")
             return JSONResponse({"error": "Wrong or used code. Enter the newest code from your app.", "need_code": True}, 401)
-    token = secrets.token_urlsafe(32)
-    query("DELETE FROM sessions WHERE expires < ?", (time.time(),))
-    query("INSERT INTO sessions VALUES (?, ?, ?)", (token_hash(token), username, time.time() + SESSION_SECONDS))
+    token, now_ = secrets.token_urlsafe(32), time.time()
+    query("DELETE FROM sessions WHERE expires < ? OR last_seen < ?", (now_, now_ - IDLE_SECONDS))
+    query("INSERT INTO sessions (token_hash, username, expires, last_seen) VALUES (?, ?, ?, ?)",
+          (token_hash(token), username, now_ + SESSION_SECONDS, now_))
     log(username, "login")
     response = JSONResponse({"username": username, "role": rows[0]["role"], "must_change": bool(rows[0]["must_change"])})
-    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", path="/")
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", path="/",
+                        secure=over_tls(request))
     return response
+
+
+def over_tls(request):
+    """True when the browser reached the app over HTTPS: uvicorn serving TLS itself, or a proxy on this machine
+    (uvicorn trusts X-Forwarded-Proto from 127.0.0.1 only) saying it did. Plain http://127.0.0.1 gets no Secure flag,
+    so local sign-in keeps working."""
+    return request.url.scheme == "https"
 
 
 def logout(request, body):
     query("DELETE FROM sessions WHERE token_hash = ?", (token_hash(request.cookies.get(COOKIE, "")),))
     log(request.state.user["username"], "logout")
     response = JSONResponse({"ok": True})
-    response.delete_cookie(COOKIE, path="/")
+    response.delete_cookie(COOKIE, path="/", secure=over_tls(request), httponly=True, samesite="strict")
     return response
 
 
@@ -489,7 +539,7 @@ def start_two_step(request, body):
     if not password_ok(username, body.get("password")):
         log(username, "login_failed", reason="wrong password at two-step setup")
         return error("Your password is wrong.", 400)
-    secret = base64.b32encode(secrets.token_bytes(20)).decode()
+    secret = pyotp.random_base32()  # 160 bits, base32, like the secrets made before pyotp: those keep working
     query("UPDATE users SET totp_pending = ? WHERE username = ?", (secret, username))
     uri = "otpauth://totp/" + urllib.parse.quote(f"PA-Packet:{username}") + "?" + urllib.parse.urlencode(
         {"secret": secret, "issuer": "PA-Packet"})
@@ -1095,9 +1145,8 @@ def save_policy(request, body):
 
 def approve_policy(request, body):
     cpt, version, username = request.path_params["cpt"], request.path_params["version"], request.state.user["username"]
-    v = policies.approve(cpt, version, username)
-    log(username, "approve_policy", cpt=cpt, version=version, service=v["policy"]["service"],
-        self_approved=v["self_approved"])
+    v = policies.approve(cpt, version, username)  # refused when the approver wrote or edited the draft
+    log(username, "approve_policy", cpt=cpt, version=version, service=v["policy"]["service"])
     return {"ok": True}
 
 

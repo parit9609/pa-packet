@@ -186,16 +186,16 @@ def _close(cpt, version, **change):
             raise PolicyError("No such policy version.")
         if v["status"] != "draft":
             raise PolicyConflict(f"Version {version} is {v['status']}, not a draft.")
+        if change.get("approved_by") in v["authors"]:  # checked under the lock, so no edit can slip in between
+            raise PolicyError("You wrote or edited this draft, so another admin must approve it.")
         v |= change
         _write(DIR / cpt / f"v{version}.json", v)
         return v
 
 
 def approve(cpt, version, username):
-    """The draft becomes the version Claude is served. Returns the version, with self_approved when the approver
-    also wrote it (allowed, but labelled in the audit log)."""
-    v = _close(cpt, version, status="approved", approved_by=username, approved_at=_now())
-    return v | {"self_approved": username in v["authors"]}
+    """The draft becomes the version Claude is served. Refused when the approver wrote or edited the draft."""
+    return _close(cpt, version, status="approved", approved_by=username, approved_at=_now())
 
 
 def discard(cpt, version, username):

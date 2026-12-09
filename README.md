@@ -6,7 +6,8 @@ A prior-authorization documentation agent that works on **synthetic** patient da
 This AI fills it from a pretend patient's records, shows where each answer came from,
 and waits for a human to approve it.
 
-> Research demo. Not medical or billing advice. Never add real patient data or API keys.
+> **Research demo — synthetic data only.** Not medical or billing advice. Never add real patient data or API keys.
+> Security rules and how to report a problem: [SECURITY.md](SECURITY.md). Licence: MIT ([LICENSE](LICENSE)).
 
 ## Rules the agent must follow
 1. Every "met" or "not met" answer cites a record ID.
@@ -131,8 +132,8 @@ conservative_care is met)`.
 
 - Every change is a new numbered version. A draft is never given to Claude; an admin approves it.
   Old versions stay readable, and each packet shows the version it was judged under.
-- Reviewers and admins can edit drafts. When the person approving also wrote the draft, the audit log
-  says so.
+- Reviewers and admins can edit drafts. Whoever wrote or edited a draft cannot approve it: another admin
+  must, so changing a policy takes two people.
 - **Draft from policy text:** paste an insurer's or a guideline's text and Claude proposes criteria.
   It must copy, word for word, the sentence each criterion comes from; the server checks every quote
   against the pasted text and flags the ones it cannot find. Nothing is saved until a person edits the
@@ -177,6 +178,14 @@ conservative_care is met)`.
   for is sent to Oracle's server. Epic's test system needs an app registration, so it is not included.
 - **Error pages:** a missing page or a server error shows a plain page or message, never a stack trace;
   the details go to the server's log.
+- **Sessions and limits:** a session ends after 30 minutes without activity, and after 8 hours in any case.
+  Over HTTPS the session cookie is also marked Secure. Sign-in is limited to 20 attempts a minute from one
+  address, on top of the 5-failures lock, and changes to 120 a minute per user; past that the app asks you
+  to wait a minute. Accounts in a database made before roles existed become viewers, not admins: make an
+  admin with `adduser NAME`.
+- **Secret scan before each commit:** run `pip install pre-commit` and then `pre-commit install`, once. Every
+  commit then runs gitleaks (in Docker, so Docker must be running) on the staged changes and stops if it
+  finds a key or password. `pre-commit run gitleaks --all-files` checks everything now.
 
 ## Plan
 - [ ] Week 1: read 3 payer policies, talk to 2 billing people, write a one-page brief ([brief](docs/week1_brief.md) done; interviews still to do)
@@ -185,14 +194,19 @@ conservative_care is met)`.
 - [x] Week 4: MCP server to read patient records and policies
 - [x] Week 5: first agent that fills one form with citations
 - [x] Week 6: eval suite and baseline score
-- [x] Week 7: fix the top 3 failures (none to fix: 352/352 over two runs; the test set needs harder cases, see [results](docs/eval_results.md))
-- [x] After Week 7: 25 harder cases (9 lumbar traps, 16 knee MRI) and an Opus run; both models scored 100%,
-  so the cases still need a clinician's review ([label review sheet](docs/label_review.md), [results](docs/eval_results.md))
+- [x] Week 7: fix the top 3 failures (none to fix: 352/352 over two runs. Caveat: the labels were written with
+  Claude and no clinician has reviewed them yet, so 100% shows consistency, not accuracy; see [results](docs/eval_results.md))
+- [x] After Week 7: 25 harder cases (9 lumbar traps, 16 knee MRI) and an Opus run; both models scored 100%.
+  Same caveat: Claude wrote these labels too and no clinician has checked them, so 100% shows consistency, not
+  accuracy. They need a clinician's review ([label review sheet](docs/label_review.md), [results](docs/eval_results.md))
 - [x] Week 8: review screen and audit log
 - [x] Phase 1: patients, charts, requests, users and roles, all in the app
 - [x] Phase 2: coverage policies in the app, with versions and approval; knee MRI as a second service
 - [x] Phase 3: test cases and the evaluation in the app; print or save a packet as PDF
 - [x] Phase 4: two-step sign-in, daily backups with restore, tests on every push, error pages, hospital test system
+- [x] P0 security and honesty: two-step codes by pyotp, no self-approval of policies, no silent admin
+  promotion, 30-minute idle sign-out, Secure cookie over HTTPS, rate limits, LICENSE, SECURITY.md, gitleaks hook,
+  "Research demo — synthetic data only" on every page
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 

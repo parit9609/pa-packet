@@ -1,7 +1,8 @@
 """The chart pages against the real FHIR server: create a patient, records and a request in the app, then check
-what Claude's tools see. Skipped when the FHIR server is not running (docker compose up -d). Everything it
+what Claude's tools see. Skipped when the FHIR server is not running (docker compose up -d fhir). Everything it
 creates is deleted again at the end."""
 import base64
+import os
 import copy
 import importlib.util
 import json
@@ -11,8 +12,10 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 ROOT = Path(__file__).resolve().parent.parent
-FHIR = "http://127.0.0.1:8080/fhir"
+FHIR = os.environ.get("FHIR_BASE_URL", "http://127.0.0.1:8080/fhir").rstrip("/")  # as the app
 
 
 def fhir_up():
@@ -32,11 +35,11 @@ class LiveChartTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from pa_packet import web
         self.web, tmp = web, Path(tempfile.mkdtemp())
-        for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs"),
+        for p in (mock.patch.object(web.agent, "RUNS", tmp / "runs"),
                   mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json")):
             p.start()
             self.addCleanup(p.stop)
-        web.init_db()
+        testdb.use(self, web, tmp / "app.db")
         web.query("INSERT INTO users (username, salt, hash, role) VALUES ('sam', ?, ?, 'staff')",
                   (b"s" * 16, web.password_hash("correct horse 1", b"s" * 16)))
         self.client = TestClient(web.app)

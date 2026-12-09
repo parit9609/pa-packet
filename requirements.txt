@@ -2,3 +2,4 @@ mcp==2.3.0
 starlette==1.10.0
 uvicorn==0.56.0
 pyotp==2.12.4
+psycopg[binary]==3.3.10

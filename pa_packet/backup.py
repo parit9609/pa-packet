@@ -6,6 +6,9 @@ day by itself while it runs, and an admin can make one on the Backups page. The 
     .venv/Scripts/python -m pa_packet.backup list
     .venv/Scripts/python -m pa_packet.backup restore output/backups/backup-20261208-120000.zip
 
+In Docker (docker-compose.yml) the accounts and audit log are in Postgres: a backup holds a pg_dump of them
+(app/app.pgdump) in place of app.db, and a restore loads it back with pg_restore.
+
 Restore is for a lost or broken setup; stop the app first. It backs up what is there now, puts the app's files
 back as they were, and writes every record back to the FHIR server under its own ID. Only the newest version of
 each record comes back, and records added after the backup stay. FHIR_BASE_URL picks the server, as for the app.
@@ -15,6 +18,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -36,6 +40,22 @@ LOCK = threading.Lock()
 
 class BackupError(Exception):
     pass
+
+
+def _postgres(db):
+    """True when db is a postgresql:// URL (Docker), False for the SQLite file."""
+    return str(db).startswith(("postgresql://", "postgres://"))
+
+
+def _pg(tool, db, *args):
+    """Run pg_dump or pg_restore on the database at the URL db."""
+    try:
+        subprocess.run([tool, "--dbname", db, "--no-owner", *args], check=True, capture_output=True, text=True,
+                       timeout=600)
+    except FileNotFoundError:
+        raise BackupError(f"{tool} is not installed (it comes with the Docker image).") from None
+    except subprocess.CalledProcessError as err:
+        raise BackupError(f"{tool} failed: {err.stderr.strip()[-300:]}") from None
 
 
 def _files():
@@ -104,7 +124,11 @@ def make(db, by, prune=True):
                     found = all_records(rtype)
                     z.writestr(f"fhir/{rtype}.ndjson", "\n".join(json.dumps(r, separators=(",", ":")) for r in found))
                     counts[rtype] = len(found)
-                if Path(db).exists():
+                if _postgres(db):
+                    with tempfile.TemporaryDirectory() as tmp:  # pg_dump reads one consistent snapshot
+                        _pg("pg_dump", db, "--format=custom", "--file", str(Path(tmp) / "app.pgdump"))
+                        z.write(Path(tmp) / "app.pgdump", "app/app.pgdump")
+                elif Path(db).exists():
                     with tempfile.TemporaryDirectory() as tmp:  # SQLite's own copy stays consistent while the app writes
                         copy = Path(tmp) / "app.db"
                         with closing(sqlite3.connect(db)) as src, closing(sqlite3.connect(copy)) as dst:
@@ -180,21 +204,32 @@ def records_in(z):
 def restore(path, db):
     """Put the app's files and the FHIR records back as they were in the backup at path."""
     from pa_packet.web import fhir_send
-    targets = {"app.db": Path(db)} | _files()
+    database = "app.pgdump" if _postgres(db) else "app.db"
+    targets = {database: db if _postgres(db) else Path(db)} | _files()
     with zipfile.ZipFile(path) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
         for n in names:  # nothing may land outside the app's own files (a hand-made zip could try "../")
             top = n.split("/")[1] if n.startswith("app/") else None
+            if top in {"app.db", "app.pgdump"} - {database}:
+                raise BackupError(f"This backup's accounts and audit log are in {top}, from the "
+                                  f"{'SQLite' if top == 'app.db' else 'Docker (Postgres)'} setup; restore it there.")
             if ".." in n.split("/") or not (n == "backup.json" or n.startswith("fhir/") or top in targets):
                 raise BackupError(f"Not a PA-Packet backup: it holds {n}.")
         safety = make(db, "before restore", prune=False)
-        for target in targets.values():  # what is there now is in the safety backup
+        for name, target in targets.items():  # what is there now is in the safety backup
+            if name == database:
+                continue
             if target.is_dir():
                 shutil.rmtree(target)
-            elif target.exists() and target.name != "app.db":
+            elif target.exists():
                 target.unlink()
         for n in (n for n in names if n.startswith("app/")):
             top, _, rest = n[4:].partition("/")
+            if top == "app.pgdump":  # drops and remakes the tables, the audit log's triggers with them, in one transaction
+                with tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / "app.pgdump").write_bytes(z.read(n))
+                    _pg("pg_restore", db, "--clean", "--if-exists", "--single-transaction", str(Path(tmp) / "app.pgdump"))
+                continue
             if top == "app.db":  # copied page by page into the existing file, so the audit log's triggers stay
                 with tempfile.TemporaryDirectory() as tmp:
                     (Path(tmp) / "app.db").write_bytes(z.read(n))
@@ -225,11 +260,11 @@ def main():
         if not args.yes and input(f"Restore {args.file.name} to {mcp_server.FHIR} and output/? Stop the app first. "
                                   "Type yes: ").strip().lower() != "yes":
             sys.exit("not restored")
-        result = restore(args.file, web.DB)
+        result = restore(args.file, web.DATABASE_URL or web.DB)
         web.log(None, "backup_restored", file=args.file.name, records=result["records"], safety=result["safety_backup"])
         print(f"restored {result['records']} records; what was there before is in {result['safety_backup']}")
     else:
-        b = make(web.DB, "command line")
+        b = make(web.DATABASE_URL or web.DB, "command line")
         web.log(None, "backup_made", file=b["file"], records=b["total_records"], by="command line")
         print(f"saved {DIR / b['file']}: {b['total_records']} records, {b['size'] // 1024} KB")
 

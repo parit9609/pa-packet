@@ -1,3 +1,5 @@
+# docker compose up -d          FHIR server + Postgres + the app at http://127.0.0.1:8000 (needs .env: .env.example)
+# docker compose up -d fhir     only the FHIR server, for the app run from the venv on SQLite
 services:
   fhir:
     image: hapiproject/hapi:v9.0.0-1  # pinned: the version the app and the backups were tested with
@@ -13,5 +15,38 @@ services:
       - fhir-data:/home/nonroot
     restart: unless-stopped
 
+  db:
+    image: postgres:17.12  # pinned; the app image's pg_dump is 17 and must not be older than the server
+    environment:
+      POSTGRES_USER: pa_packet
+      POSTGRES_DB: pa_packet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # from .env; Postgres will not start without one
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pa_packet", "-d", "pa_packet"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped  # no port on the host: only the app reaches it
+
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: postgresql://pa_packet:${POSTGRES_PASSWORD:-}@db:5432/pa_packet
+      FHIR_BASE_URL: http://fhir:8080/fhir
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`: your Claude plan
+    volumes:
+      - ./output:/app/output  # backups, policies, test cases and Claude's runs, shared with the venv app
+    depends_on:
+      db:
+        condition: service_healthy
+      fhir:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   fhir-data:
+  db-data:

@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 READY = importlib.util.find_spec("starlette") and importlib.util.find_spec("mcp")
 
 
@@ -18,13 +20,14 @@ class BackupTests(unittest.TestCase):
     def setUp(self):
         from pa_packet import backup, web
         self.backup, self.web, self.tmp = backup, web, Path(tempfile.mkdtemp())
-        for p in (mock.patch.object(web, "DB", self.tmp / "app.db"), mock.patch.object(backup, "DIR", self.tmp / "backups"),
+        for p in (mock.patch.object(backup, "DIR", self.tmp / "backups"),
                   mock.patch.object(backup.policies, "DIR", self.tmp / "policies"),
                   mock.patch.object(backup.agent, "RUNS", self.tmp / "runs"),
                   mock.patch.object(backup.evaluation, "APP", self.tmp / "test_cases.json")):
             p.start()
             self.addCleanup(p.stop)
-        web.init_db()
+        testdb.use(self, web, self.tmp / "app.db")
+        self.db = web.DATABASE_URL or web.DB  # what the app passes
 
     def test_each_patient_goes_back_in_one_batch(self):
         org = {"resourceType": "Organization", "id": "1000"}
@@ -66,7 +69,7 @@ class BackupTests(unittest.TestCase):
                                                            "subject": {"reference": "Patient/p-1"}}]
         with mock.patch.object(self.backup, "record_counts", lambda: {"Condition": 1, "Patient": 1}), \
                 mock.patch.object(self.backup, "all_records", lambda t: [r for r in chart if r["resourceType"] == t]):
-            made = self.backup.make(self.web.DB, "alice")
+            made = self.backup.make(self.db, "alice")
             self.assertEqual((made["total_records"], made["records"]), (2, {"Condition": 1, "Patient": 1}))
 
             # things go wrong after the backup: a policy draft, a changed test case, a lost run, a new audit entry
@@ -76,12 +79,12 @@ class BackupTests(unittest.TestCase):
             self.web.log("alice", "logout")
             sent = []
             with mock.patch.object(self.web, "fhir_send", lambda method, path, body: sent.append(body)):
-                result = self.backup.restore(self.backup.DIR / made["file"], self.web.DB)
+                result = self.backup.restore(self.backup.DIR / made["file"], self.db)
         self.assertEqual(sorted(p.name for p in policy.parent.iterdir()), ["v1.json"])
         self.assertEqual(json.loads((self.tmp / "test_cases.json").read_text()), [{"id": "r-1"}])
         self.assertTrue((self.tmp / "runs" / "app" / "r-1.json").exists())
         self.assertEqual([e["action"] for e in self.web.query("SELECT action FROM audit")], ["login"])
-        with self.assertRaises(sqlite3.DatabaseError):  # still append-only after the restore
+        with self.assertRaises((sqlite3.DatabaseError, self.web.psycopg.Error)):  # still append-only after the restore
             self.web.query("DELETE FROM audit")
         self.assertEqual([[e["request"]["url"] for e in b["entry"]] for b in sent], [["Patient/p-1", "Condition/c-1"]])
         self.assertEqual(result["records"], 2)
@@ -94,8 +97,18 @@ class BackupTests(unittest.TestCase):
             z.writestr("backup.json", "{}")
             z.writestr("app/../../evil.py", "print('x')")
         with self.assertRaisesRegex(self.backup.BackupError, "Not a PA-Packet backup"):
-            self.backup.restore(bad, self.web.DB)
+            self.backup.restore(bad, self.db)
         self.assertFalse((self.tmp / "backups").exists())  # refused before anything was written
+
+    def test_a_backup_from_the_other_database_is_refused(self):
+        other = "app.db" if testdb.PG else "app.pgdump"
+        bad = self.tmp / "other.zip"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("backup.json", "{}")
+            z.writestr(f"app/{other}", "x")
+        with self.assertRaisesRegex(self.backup.BackupError, f"in {other}, from the"):
+            self.backup.restore(bad, self.db)
+        self.assertFalse((self.tmp / "backups").exists())
 
     def test_only_the_newest_are_kept(self):
         with mock.patch.object(self.backup, "KEEP", 2), mock.patch.object(self.backup, "record_counts", dict):
@@ -105,7 +118,7 @@ class BackupTests(unittest.TestCase):
                 with zipfile.ZipFile(made, "w") as z:
                     z.writestr("backup.json", "{}")
                 os.utime(made, (1767225600 + day * 86400,) * 2)  # made on those days
-            newest = self.backup.make(self.web.DB, "automatic")["file"]
+            newest = self.backup.make(self.db, "automatic")["file"]
             self.assertEqual(sorted(p.name for p in self.backup.DIR.iterdir()), ["backup-20260102-000000.zip", newest])
             self.assertLess(self.backup.age(), 60)
 

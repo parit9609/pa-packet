@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 ROOT = Path(__file__).resolve().parent.parent
 READY = all(importlib.util.find_spec(m) for m in ("starlette", "mcp", "pyotp"))
 
@@ -30,7 +32,7 @@ class WebTests(unittest.TestCase):
         (tmp / "runs" / "t").mkdir(parents=True)
         (tmp / "runs" / "t" / "c01-mri.json").write_text(json.dumps(
             {"answers": ANSWERS, "decision": "meets_criteria", "created": "2026-01-01T00:00:00+00:00"}))
-        for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs"),
+        for p in (mock.patch.object(web.agent, "RUNS", tmp / "runs"),
                   mock.patch.object(web, "packet_patient", lambda pid: PATIENT),
                   mock.patch.object(web.policies, "DIR", tmp / "policies"),
                   mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json"),
@@ -39,7 +41,7 @@ class WebTests(unittest.TestCase):
                   mock.patch.object(web, "WRITE_LIMIT", web.RateLimit(120))):
             p.start()
             self.addCleanup(p.stop)
-        web.init_db()
+        testdb.use(self, web, tmp / "app.db")
         for user, role in (("alice", "admin"), ("rita", "reviewer"), ("sam", "staff"), ("val", "viewer")):
             web.query("INSERT INTO users (username, salt, hash, role) VALUES (?, ?, ?, ?)",
                       (user, b"s" * 16, web.password_hash(PASSWORD, b"s" * 16), role))
@@ -197,6 +199,7 @@ class WebTests(unittest.TestCase):
         for a in ("user_added", "password_changed", "role_changed", "user_disabled", "user_enabled", "password_reset"):
             self.assertIn(a, actions)
 
+    @unittest.skipIf(testdb.PG, "SQLite's own history")
     def test_old_accounts_are_not_made_admins(self):
         old = sqlite3.connect(self.web.DB.parent / "old.db")
         old.execute("CREATE TABLE users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL)")
@@ -456,9 +459,9 @@ class WebTests(unittest.TestCase):
 
     def test_audit_log_is_append_only(self):
         self.login()
-        with self.assertRaises(sqlite3.DatabaseError):
+        with self.assertRaises((sqlite3.DatabaseError, self.web.psycopg.Error)):
             self.web.query("UPDATE audit SET action = 'nothing'")
-        with self.assertRaises(sqlite3.DatabaseError):
+        with self.assertRaises((sqlite3.DatabaseError, self.web.psycopg.Error)):
             self.web.query("DELETE FROM audit")
 
 

@@ -11,6 +11,7 @@ import getpass
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -25,7 +26,9 @@ from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import psycopg
 import pyotp
+from psycopg.rows import dict_row
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -42,7 +45,8 @@ from pa_packet.synthea import problems_with_base
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-DB = ROOT / "output" / "app.db"
+DB = ROOT / "output" / "app.db"  # SQLite, when the app runs on its own (no DATABASE_URL)
+DATABASE_URL = os.environ.get("DATABASE_URL")  # postgresql://... in Docker (docker-compose.yml)
 SYNTHEA = ROOT / "output" / "synthea" / "out" / "fhir"
 MANIFEST = ROOT / "output" / "cases" / "manifest.json"
 COOKIE = "pa_session"
@@ -74,17 +78,43 @@ CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
     BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
 """
+PG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BYTEA NOT NULL, hash BYTEA NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer', must_change INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
+    totp_secret TEXT, totp_pending TEXT, totp_last INTEGER NOT NULL DEFAULT 0, totp_required INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
+    expires DOUBLE PRECISION NOT NULL, last_seen DOUBLE PRECISION NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS audit (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at TEXT NOT NULL, username TEXT,
+    action TEXT NOT NULL, case_id TEXT, detail TEXT NOT NULL);
+CREATE OR REPLACE FUNCTION audit_append_only() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'the audit log is append-only'; END $$;
+CREATE OR REPLACE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit
+    FOR EACH ROW EXECUTE FUNCTION audit_append_only();
+CREATE OR REPLACE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_append_only();
+"""
 
 
 # ---------- storage ----------
 
 def query(sql, params=()):
+    """Rows as dicts. The SQL is written for SQLite; for Postgres its ? placeholders and json_extract(col, '$.key')
+    become %s and (col::json ->> 'key') here."""
+    if DATABASE_URL:
+        sql = re.sub(r"json_extract\((\w+), '\$\.(\w+)'\)", r"(\1::json ->> '\2')", sql.replace("?", "%s"))
+        # shortcut: one connection per query (a few ms on the Docker network); add psycopg_pool if the app gets busy
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as con:
+            cur = con.execute(sql, params or None)  # None: a script of several statements is allowed
+            return cur.fetchall() if cur.description else []
     with closing(sqlite3.connect(DB, timeout=10)) as con, con:
         con.row_factory = sqlite3.Row
         return [dict(r) for r in con.execute(sql, params)]
 
 
 def init_db():
+    if DATABASE_URL:  # a new Postgres database gets every column at once; the steps below are SQLite's history
+        query(PG_SCHEMA)
+        return
     DB.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DB)) as con, con:
         con.executescript(SCHEMA)
@@ -127,7 +157,7 @@ def session_user(request):
     if not token:
         return None
     t, now_ = token_hash(token), time.time()
-    rows = query("SELECT u.username, u.role, u.must_change, u.totp_secret IS NOT NULL AS two_step, "
+    rows = query("SELECT u.username, u.role, u.must_change, CAST(u.totp_secret IS NOT NULL AS INTEGER) AS two_step, "
                  "u.totp_required AS two_step_required FROM sessions s JOIN users u ON u.username = s.username "
                  "WHERE s.token_hash = ? AND s.expires > ? AND s.last_seen > ? AND u.disabled = 0",
                  (t, now_, now_ - IDLE_SECONDS))
@@ -194,7 +224,7 @@ def fhir_send(method, path, body):
         raise mcp_server.ToolError(f"the FHIR server refused the change: {text[:300]}") from err
     except urllib.error.URLError as err:
         raise mcp_server.ToolError(f"cannot reach the FHIR server at {mcp_server.FHIR} ({err.reason}); "
-                                   "start it with: docker compose up -d") from err
+                                   "start it with: docker compose up -d fhir") from err
 
 
 def fhir_put(resource):
@@ -579,7 +609,7 @@ def stop_two_step(request, body):
 
 
 def list_users(request):
-    return {"users": query("SELECT username, role, must_change, disabled, totp_secret IS NOT NULL AS two_step, "
+    return {"users": query("SELECT username, role, must_change, disabled, CAST(totp_secret IS NOT NULL AS INTEGER) AS two_step, "
                            "totp_required AS two_step_required FROM users ORDER BY username")}
 
 
@@ -743,9 +773,9 @@ def get_patient(request):
             rows.append({"summary": summarize(r, today, names), "removed": removed, "editable": editable,
                          "form": records.to_form(r) if editable else None})
         sections[t] = rows
-    events = {}
-    for e in query("SELECT * FROM audit WHERE case_id IN (%s) ORDER BY id" % ",".join("?" * len(sections["ServiceRequest"])),
-                   [row["summary"]["id"].split("/")[1] for row in sections["ServiceRequest"]]):
+    events, ids = {}, [row["summary"]["id"].split("/")[1] for row in sections["ServiceRequest"]]
+    for e in (query("SELECT * FROM audit WHERE case_id IN (%s) ORDER BY id" % ",".join("?" * len(ids)), ids)
+              if ids else []):  # Postgres refuses an empty IN ()
         events.setdefault(e["case_id"], []).append(e)
     requests = []
     for row in sections["ServiceRequest"]:
@@ -1192,7 +1222,7 @@ def auto_backup(stop):
     while not stop.is_set():
         if (age := backup.age()) is None or age > backup.DAY:
             try:
-                b = backup.make(DB, "automatic")
+                b = backup.make(DATABASE_URL or DB, "automatic")
                 log(None, "backup_made", file=b["file"], records=b["total_records"], by="automatic")
             except Exception as err:  # noqa: BLE001  a failed backup must not stop the app; admins see it logged
                 log(None, "backup_failed", error=str(err)[:300])
@@ -1207,7 +1237,7 @@ def list_backups(request):
 
 def make_backup(request, body):
     try:
-        b = backup.make(DB, request.state.user["username"])
+        b = backup.make(DATABASE_URL or DB, request.state.user["username"])
     except backup.BackupError as err:
         return error(str(err), 409)
     log(request.state.user["username"], "backup_made", file=b["file"], records=b["total_records"])
@@ -1323,6 +1353,7 @@ app = Starlette(
 def main():
     ap = argparse.ArgumentParser(description="PA-Packet app")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 only inside a container (docker-compose.yml)")
     sub = ap.add_subparsers(dest="command")
     add = sub.add_parser("adduser", help="create an account or reset its password (also re-enables it and turns "
                                          "two-step sign-in off, for a lost phone)")
@@ -1352,7 +1383,7 @@ def main():
         print(f"saved {username} ({args.role})")
     else:
         import uvicorn
-        uvicorn.run(app, host="127.0.0.1", port=args.port)
+        uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

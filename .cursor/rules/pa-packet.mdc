@@ -18,7 +18,7 @@ A prior-authorisation documentation agent on synthetic patient data only. It dra
 - **Small steps.** One task at a time. Run the tests after each change. Do not rewrite whole files or refactor unrelated code.
 
 ## Stack — verified
-- Python 3.12, only 4 pinned deps in `requirements.txt`: `mcp==2.3.0`, `starlette==1.10.0`, `uvicorn==0.56.0`, `pyotp==2.12.4`. Everything else is stdlib.
+- Python 3.12, only 5 pinned deps in `requirements.txt`: `mcp==2.3.0`, `starlette==1.10.0`, `uvicorn==0.56.0`, `pyotp==2.12.4`, `psycopg[binary]==3.3.10` (Postgres, in Docker only). Everything else is stdlib.
 - HAPI FHIR in Docker (`hapiproject/hapi:v9.0.0-1`), localhost `127.0.0.1:8080`.
 - Starlette app `pa_packet/web.py`, uvicorn on `127.0.0.1:8000`, SQLite `output/app.db`.
 - MCP server `pa_packet/mcp_server.py`, stdio, 5 read-only tools: `get_policy`, `get_request`, `search_records`, `read_note`, `check_answer`.

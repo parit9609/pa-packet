@@ -24,7 +24,7 @@ GitHub runs every test on each push (`.github/workflows/tests.yml`), with a thro
 
 ## Start a local FHIR server (needs Docker)
 
-    docker compose up -d
+    docker compose up -d fhir      # only the FHIR server; the whole app in Docker: see "Run everything in Docker"
 
 It serves at http://localhost:8080/fhir once it has started. The records are kept on disk in the Docker
 volume `fhir-data`, so they survive a restart; `docker compose down -v` deletes them.
@@ -33,7 +33,7 @@ Before Phase 4 the server kept its records in memory, and a restart lost them al
 before then, back it up first, then let Compose recreate it and put the records back:
 
     .venv/Scripts/python -m pa_packet.backup
-    docker compose up -d
+    docker compose up -d fhir
     .venv/Scripts/python -m pa_packet.backup restore output/backups/<the file it just made> --yes
 
 ## Build the 69 test patients (needs Docker)
@@ -121,7 +121,57 @@ Roles, checked by the server on every request:
 - When the person approving also entered that patient's chart, the audit log says so.
 - Synthetic data only: the app asks you to confirm every new patient is made up.
 
-It needs the FHIR server running. Accounts, sessions and the audit log live in `output/app.db`.
+It needs the FHIR server running. Accounts, sessions and the audit log live in `output/app.db`
+(SQLite), or in Postgres when the app runs in Docker (below).
+
+## Run everything in Docker (FHIR + app + Postgres)
+Free and local: three containers on your own machine, nothing hosted. The `web/` pages on Vercel are
+static only; they are not the app.
+
+    cp .env.example .env      # then set POSTGRES_PASSWORD (letters and digits) in .env
+    docker compose up -d --build
+    docker compose exec app python -m pa_packet.web adduser alice    # first admin; type the password twice
+    # open http://127.0.0.1:8000
+
+- `app` is built from the `Dockerfile`: Python 3.12, the app, the MCP server, `pg_dump` 17 and Claude Code
+  2.1.296. It listens on 127.0.0.1:8000 only. `db` is Postgres 17.12 with no port on the host. `fhir` is
+  unchanged (HAPI v9.0.0-1, records in the `fhir-data` volume).
+- Accounts, sessions and the audit log are in Postgres (volume `db-data`); the audit log is append-only
+  there too (a trigger refuses UPDATE, DELETE and TRUNCATE). Backups, policies, test cases and Claude's runs
+  stay in `./output`, shared with the venv app. Accounts are not copied over from `output/app.db`: add them
+  again with `adduser`.
+- **Claude drafts in Docker** need your Claude plan in the container: run `claude setup-token` on your own
+  machine, put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then `docker compose up -d app`.
+  It is a plan token, not an API key; the app still removes any `ANTHROPIC_API_KEY`. Without it every
+  draft fails with "Not logged in".
+- `docker compose up -d fhir` starts only the FHIR server, for the venv app on SQLite. SQLite stays the
+  offline fallback: the app uses Postgres only when `DATABASE_URL` is set.
+- Tests against Postgres, in a throwaway database (the tests empty it):
+
+      docker compose exec db createdb -U pa_packet pa_packet_test     # once
+      docker compose run --rm -e PA_TEST_DATABASE_URL=postgresql://pa_packet:PASSWORD@db/pa_packet_test app python -m unittest discover -s tests
+
+### Back up to another disk and restore from it
+A backup made in Docker holds `app/app.pgdump` (from `pg_dump`) in place of `app.db`; a restore loads it
+back with `pg_restore` in one transaction. A backup from one setup cannot be restored into the other.
+A backup on the same disk as the app is lost with that disk, so copy it off:
+
+    docker compose exec app python -m pa_packet.backup              # writes output/backups/backup-<time>.zip
+    cp output/backups/backup-<time>.zip E:/pa-packet-backups/        # another disk or machine; check it copied:
+    sha256sum output/backups/backup-<time>.zip E:/pa-packet-backups/backup-<time>.zip
+
+To restore, stop the app, then run the restore from that disk (mounted read-only into a one-off container):
+
+    docker compose stop app
+    docker compose run --rm -v E:/pa-packet-backups:/restore:ro app python -m pa_packet.backup restore /restore/backup-<time>.zip --yes
+    docker compose up -d app
+
+In Git Bash, put `MSYS_NO_PATHCONV=1` before `docker compose run`. The restore first saves what is there now
+as a "before restore" backup. Tested on 9 Dec 2026: the Postgres volume was deleted (`docker volume rm
+pa-packet_db-data`) and a fresh, empty database started; the restore from the copy put back the account, the
+audit log with its append-only triggers, and all 22,035 FHIR records in 47 seconds, and the same password
+signed in again. The copy was on another drive letter of the same SSD, so it showed the steps work; only a
+separate disk or machine protects against that disk failing.
 
 ## Coverage policies (Phase 2)
 The Policies page lists one policy per service, chosen by the request's CPT code. Two are shipped:
@@ -207,6 +257,8 @@ conservative_care is met)`.
 - [x] P0 security and honesty: two-step codes by pyotp, no self-approval of policies, no silent admin
   promotion, 30-minute idle sign-out, Secure cookie over HTTPS, rate limits, LICENSE, SECURITY.md, gitleaks hook,
   "Research demo — synthetic data only" on every page
+- [x] Docker: FHIR + app + Postgres from one `docker compose up`; a backup copied to another drive restores into
+  an emptied database
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
@@ -219,5 +271,6 @@ conservative_care is met)`.
 - `docs/` research notes
 - `tests/` tests
 - `.github/workflows/` the tests GitHub runs on each push
+- `Dockerfile`, `docker-compose.yml`, `.env.example` the Docker setup
 - `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`,
   `backups/`

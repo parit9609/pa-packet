@@ -1,0 +1,7 @@
+.git
+.github
+.cursor
+.venv
+.env
+output
+**/__pycache__

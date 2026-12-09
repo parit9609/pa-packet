@@ -1,0 +1,40 @@
+---
+description: pa-packet free-only build rules
+globs: ["pa_packet/**/*.py", "tests/**/*.py", "docs/**/*.md", "web/**/*"]
+alwaysApply: true
+---
+
+# pa-packet — Cursor rules
+
+## What this project is
+A prior-authorisation documentation agent on synthetic patient data only. It drafts MRI prior-auth packets from FHIR records, cites a record ID per answer, says "insufficient" when evidence is missing, and nothing is submitted without human approval. Research demo, not medical or billing advice, never real patient data.
+
+## Hard rules — never break these
+- **$0 only.** No paid API, no paid hosting, no paid service, no API key. Claude runs via the Claude Code CLI (`claude -p`) on the user's existing Claude plan, with `ANTHROPIC_API_KEY` removed from the environment in `pa_packet/agent.py`. Do not add an Anthropic SDK or API key.
+- **Synthetic only.** Never add real patient data, real PHI, or a real payer policy. The 2 policies in `criteria/` are composite samples, explicitly not any payer's actual policy. The 69 cases in `eval/cases.json` are synthetic Synthea cases.
+- **Citation rule.** Every met / not_met answer must cite a record ID. Missing evidence = "insufficient". Do not weaken `pa_packet/guardrails.py` or the re-check in `pa_packet/agent.py` / `pa_packet/packet.py`.
+- **Human approval.** Nothing is submitted. There is no submission code — do not add PAS / X12 278, a payer portal, fax, or a clearinghouse in a free phase.
+- **Do not invent facts.** Never invent numbers, quotes, sources, clinician feedback, or eval scores. If a fact is not in the repo or an attached plan, say so. Never quote 100% eval scores without the caveat: labels were written with Claude, no clinician has reviewed them yet, 100% proves consistency not accuracy.
+- **Small steps.** One task at a time. Run the tests after each change. Do not rewrite whole files or refactor unrelated code.
+
+## Stack — verified
+- Python 3.12, only 3 pinned deps in `requirements.txt`: `mcp==2.3.0`, `starlette==1.10.0`, `uvicorn==0.56.0`. Everything else is stdlib.
+- HAPI FHIR in Docker (`hapiproject/hapi:v9.0.0-1`), localhost `127.0.0.1:8080`.
+- Starlette app `pa_packet/web.py`, uvicorn on `127.0.0.1:8000`, SQLite `output/app.db`.
+- MCP server `pa_packet/mcp_server.py`, stdio, 5 read-only tools: `get_policy`, `get_request`, `search_records`, `read_note`, `check_answer`.
+- Frontend: vanilla HTML/CSS/JS in `web/`, no framework. Vercel serves `web/` as static files only — it is not the app.
+- CI: `.github/workflows/tests.yml`, `python -m unittest discover -s tests -v`, `node --check` on the JS files.
+
+## Key files
+- `pa_packet/agent.py` — runs `claude -p`, Sonnet default, tools restricted to pa-packet only
+- `pa_packet/mcp_server.py`, `pa_packet/fhir_tools.py`, `pa_packet/guardrails.py`, `pa_packet/packet.py`, `pa_packet/policies.py`, `pa_packet/records.py`, `pa_packet/evaluation.py`, `pa_packet/web.py`, `pa_packet/backup.py`, `pa_packet/sandbox.py`, `pa_packet/synthea.py`
+- `criteria/lumbar_mri_sample.json` (CPT 72148), `criteria/knee_mri_sample.json` (CPT 73721)
+- `eval/cases.json` (69 cases: c01–c53 lumbar, k01–k16 knee), `docs/eval_results.md`, `docs/label_review.md`, `docs/week1_brief.md`
+- `tests/` — 10 files, 57 tests. No test file yet for `agent.py` or `mcp_server.py` directly.
+
+## Before you commit
+```bash
+python -m unittest discover -s tests -v
+python -m py_compile pa_packet/*.py
+```
+Work on a branch, never straight on `main`. Open a pull request for each phase.

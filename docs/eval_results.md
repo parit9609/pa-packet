@@ -8,6 +8,12 @@ tools; Claude Code's file tools were turned off, so it could not open the answer
 records, and every citation passes `check_answer` (the record exists and belongs to this patient). The
 decision is the policy's `approve_if` rule applied to the four answers.
 
+**Failed runs (since 2026-12-09).** Every case in a run counts. A case where Claude failed or timed out, or
+that a stopped run did not reach, is wrong on every answer and on its decision until the run is finished.
+Before this, such a case was left out as "not scored". No run in this file left out a Claude failure: the
+only cases ever left out were two test cases made in the app after the baseline run had finished, which
+that run never covered. The numbers below are unchanged.
+
 | Run | Date | Answers right | Decisions right | Answers with citation problems | Time per case |
 |---|---|---|---|---|---|
 | baseline | 2026-12-07 | 176/176 | 44/44 | 0 | 19–31 s |

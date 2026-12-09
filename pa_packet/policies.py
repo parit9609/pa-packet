@@ -114,23 +114,28 @@ def _write(path, data, new=False):
     os.replace(tmp, path)
 
 
-_SEEDED = set()
+_SEEDED: set[Path] = set()
+_SEED_LOCK = threading.Lock()  # not LOCK: save_draft holds that while it reads versions
 
 
 def _seed():
     # shortcut: a shipped file is read once; a later change to it must be entered in the app as a new version
     if DIR in _SEEDED:
         return
-    _SEEDED.add(DIR)
-    for f in sorted(SHIPPED.glob("*.json")):
-        policy = validate(json.loads(f.read_text(encoding="utf-8")))
-        if not (DIR / policy["cpt"]).exists():
-            try:
-                _write(DIR / policy["cpt"] / "v1.json", {
-                    "version": 1, "status": "approved", "authors": [f"criteria/{f.name}"], "created_at": _now(),
-                    "approved_by": f"shipped file criteria/{f.name}", "approved_at": _now(), "policy": policy}, new=True)
-            except FileExistsError:
-                pass
+    with _SEED_LOCK:  # others wait until the files are written, so no one finds a service with no policy
+        if DIR in _SEEDED:
+            return
+        for f in sorted(SHIPPED.glob("*.json")):
+            policy = validate(json.loads(f.read_text(encoding="utf-8")))
+            if not (DIR / policy["cpt"]).exists():
+                try:
+                    _write(DIR / policy["cpt"] / "v1.json", {
+                        "version": 1, "status": "approved", "authors": [f"criteria/{f.name}"], "created_at": _now(),
+                        "approved_by": f"shipped file criteria/{f.name}", "approved_at": _now(), "policy": policy},
+                        new=True)
+                except FileExistsError:
+                    pass
+        _SEEDED.add(DIR)
 
 
 def versions(cpt):

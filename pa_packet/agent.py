@@ -66,7 +66,8 @@ def run_claude(args, model, stdin=None, minutes=15):
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        raise AgentError((proc.stderr or proc.stdout or f"claude exited with code {proc.returncode}").strip()[:500])
+        message = (proc.stderr or proc.stdout or f"claude exited with code {proc.returncode}").strip()[:500]
+        raise AgentError(message) from None
     if out.get("is_error") or proc.returncode:
         raise AgentError(str(out.get("result") or out.get("subtype") or "claude failed")[:500])
     return out

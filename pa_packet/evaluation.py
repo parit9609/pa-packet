@@ -47,8 +47,8 @@ def packet_of(case):
 
 def run(name, cases, model=agent.DEFAULT_MODEL, workers=2, stop=None, progress=None, score_only=False):
     """Claude answers every case not yet saved in output/runs/<name>/, so a stopped run resumes where it stopped,
-    then the run is scored and the score saved. A Claude failure (usage limit) or stop ends it early; cases not
-    answered are listed as not scored."""
+    then the run is scored and the score saved. A Claude failure (usage limit, timeout) or stop ends it early; the
+    case that failed and the cases not reached count as wrong until running the same name again answers them."""
     run_dir, stop = agent.RUNS / name, stop or threading.Event()
 
     def saved(case):

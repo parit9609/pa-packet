@@ -325,7 +325,9 @@ function describe(e, names = {}) {
     case "policy_from_text": return `${num(d.chars)} characters from “${d.source}” · ${d.quotes_found} of ${d.criteria} quotes found word for word`;
     case "label_test_case": return `${d.summary} · ` + Object.entries(d.labels || {}).map(([k, v]) => `${title(k)}: ${LABEL[v]}`).join(", ");
     case "eval_started": return `${plural(d.cases, "test case")} with ${modelName(d.model)}`;
-    case "eval_finished": return d.error ? `Failed: ${clean(d.error)}` : `${num(d.scored)} scored, ${num(d.not_scored)} not scored · ` +
+    case "eval_finished": return d.error ? `Failed: ${clean(d.error)}` : `${num(d.scored)} scored · ` +
+      (d.not_scored ? `${num(d.not_scored)} not scored · ` : "") +  // older runs left failures out of the score
+      (d.failed || d.not_run ? `${num(d.failed)} failed and ${num(d.not_run)} not reached, counted wrong · ` : "") +
       `${pct(d.accuracy)} of answers right${d.stopped ? " · stopped early" : ""}`;
     default: return "";
   }
@@ -1247,7 +1249,10 @@ async function showEval() {
       h("div", { class: "big" }, pct(r.answers.accuracy)),
       h("p", { class: "small" }, `${r.answers.correct} of ${r.answers.total} answers right · decisions ${r.decisions.correct} of ${r.decisions.total} (${pct(r.decisions.accuracy)})`),
       h("p", { class: "muted small" }, `Answers with citation problems: ${r.answers_with_citation_problems}` +
-        (r.not_scored.length ? ` · ${plural(r.not_scored.length, "case")} not scored` : "")),
+        ((r.failed || []).length ? ` · Claude failed on ${plural(r.failed.length, "case")}` : "") +
+        ((r.not_run || []).length ? ` · ${plural(r.not_run.length, "case")} not reached` : "") +
+        ((r.failed || []).length + (r.not_run || []).length ? " (counted wrong; start the run again to finish it)" : "") +
+        ((r.not_scored || []).length ? ` · ${plural(r.not_scored.length, "case")} not scored (scored before failures counted)` : "")),
       Object.entries(r.by_criterion).map(([c, t]) => h("div", { class: "crit-score" }, h("span", {}, title(c)),
         h("span", { class: "num muted" }, `${t.correct} of ${t.total}`), bar(t.accuracy, title(c)))),
       h("button", { class: "btn small spaced", type: "button", onclick: () => { showMistakes(r); mistakes.querySelector("h2").scrollIntoView({ behavior: "smooth", block: "start" }); } },

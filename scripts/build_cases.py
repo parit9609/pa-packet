@@ -153,7 +153,7 @@ def main():
 
     args.out.mkdir(parents=True, exist_ok=True)
     manifest = []
-    for case, (f, bundle) in zip(cases, picked):
+    for case, (f, bundle) in zip(cases, picked, strict=True):
         patient = next(e for e in bundle["entry"] if e["resource"]["resourceType"] == "Patient")
         subject = {"reference": patient["fullUrl"]}
         for e in bundle["entry"]:  # PUT keeps Synthea's ids, so citations match what the server stores

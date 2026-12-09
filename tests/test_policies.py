@@ -3,6 +3,8 @@ versions are served. Standard library only; no FHIR server or Claude needed."""
 import copy
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -81,6 +83,24 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(policies.active("73221"))
         policies.approve("73221", 1, "alice")
         self.assertEqual(policies.active("73221")["service"], shoulder["service"])
+
+    def test_no_one_sees_a_missing_policy_while_the_shipped_ones_are_copied_in(self):
+        write, start, found = policies._write, threading.Barrier(6), []
+
+        def slow_write(*args, **kw):  # wide open: the first reader is still copying when the others arrive
+            time.sleep(0.05)
+            return write(*args, **kw)
+
+        def read():
+            start.wait()
+            found.append(policies.active("72148"))
+        with mock.patch.object(policies, "_write", slow_write):
+            threads = [threading.Thread(target=read) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual([f and f["version"] for f in found], [1] * 6)
 
 
 if __name__ == "__main__":

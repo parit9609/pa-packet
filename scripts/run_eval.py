@@ -46,7 +46,8 @@ if not args.score_only:
     print(f"running {len(cases)} cases with {args.model} (saved ones are skipped)", flush=True)
 score = evaluation.run(args.run, cases, args.model, args.workers, progress=progress, score_only=args.score_only)
 a, d = score["answers"], score["decisions"]
-print(f"\n{args.run}: {score['cases_scored']} cases scored, {len(score['not_scored'])} not scored")
+print(f"\n{args.run}: {score['cases_scored']} cases scored; Claude failed on {len(score['failed'])} and did not reach "
+      f"{len(score['not_run'])}, all counted wrong (run the same --run again to resume)")
 print(f"answers correct:   {a['correct']}/{a['total']} ({a['accuracy']})")
 for crit, t in score["by_criterion"].items():
     print(f"  {crit:18} {t['correct']}/{t['total']}")

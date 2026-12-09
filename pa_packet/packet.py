@@ -96,17 +96,18 @@ def answer_correct(expected, got):
 
 
 def score_run(cases, results):
-    """cases: test cases with id, request, expected and approve_if. results: {case_id: agent result}. A case whose
-    Claude run failed (usage limit, timeout) is not scored; a reply that could not be read counts as wrong on every
-    criterion."""
-    by_criterion, wrong, not_scored = {}, [], []
-    decisions_ok = scored = problem_answers = 0
+    """cases: test cases with id, request, expected and approve_if. results: {case_id: agent result}. Every case
+    counts. One whose Claude run failed (usage limit, timeout), that the run never reached, or whose reply could not
+    be read is wrong on every criterion and in its decision, so a failure lowers the score instead of leaving it out."""
+    by_criterion, wrong, failed, not_run = {}, [], [], []
+    decisions_ok = problem_answers = 0
     for case in cases:
         result = results.get(case["id"])
-        if result is None or result.get("error_kind") == "claude":
-            not_scored.append(case["id"])
-            continue
-        scored += 1
+        if result is None:
+            not_run.append(case["id"])
+            result = {"error": "not run: the run stopped before this case; run it again to resume"}
+        elif result.get("error_kind") == "claude":
+            failed.append(case["id"])
         answers = result.get("answers") or {}
         for crit, expected in case["expected"].items():
             got = answers.get(crit)
@@ -123,11 +124,11 @@ def score_run(cases, results):
     correct = sum(t["correct"] for t in by_criterion.values())
     total = sum(t["total"] for t in by_criterion.values())
     return {
-        "cases_scored": scored, "not_scored": not_scored,
+        "cases_scored": len(cases), "failed": failed, "not_run": not_run,
         "answers": {"correct": correct, "total": total, "accuracy": round(correct / total, 3) if total else None},
         "by_criterion": {c: t | {"accuracy": round(t["correct"] / t["total"], 3)} for c, t in by_criterion.items()},
-        "decisions": {"correct": decisions_ok, "total": scored,
-                      "accuracy": round(decisions_ok / scored, 3) if scored else None},
+        "decisions": {"correct": decisions_ok, "total": len(cases),
+                      "accuracy": round(decisions_ok / len(cases), 3) if cases else None},
         "answers_with_citation_problems": problem_answers,
         "wrong": wrong,
     }

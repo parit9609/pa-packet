@@ -80,9 +80,9 @@ def fetch(pid):
     if not patient or patient.get("resourceType") != "Patient":
         raise SandboxError("No such patient on the test server.")
     with ThreadPoolExecutor(6) as pool:  # the test server is slow: up to half a minute for one search
-        found = dict(zip(TYPES, pool.map(lambda t: _records(t, pid), TYPES)))
+        found = dict(zip(TYPES, pool.map(lambda t: _records(t, pid), TYPES), strict=True))
         docs = [d for d in found["DocumentReference"] if d.get("status") != "entered-in-error"]
-        texts = dict(zip((d["id"] for d in docs), pool.map(_note_text, docs)))
+        texts = dict(zip((d["id"] for d in docs), pool.map(_note_text, docs), strict=True))
     for d in found["DocumentReference"]:
         d["content"] = ([{"attachment": {"contentType": "text/plain", "data": texts[d["id"]]}}] if texts.get(d["id"])
                         else [{"attachment": {"title": "Not copied: only plain-text notes are copied"}}])

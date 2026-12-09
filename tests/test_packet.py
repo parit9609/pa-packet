@@ -33,7 +33,7 @@ class PacketTests(unittest.TestCase):
     def test_read_rule_gives_the_old_answer_for_every_combination(self):
         ids = list(MET)
         for combo in itertools.product(["met", "not_met", "insufficient", None], repeat=4):
-            s = {c: v for c, v in zip(ids, combo) if v}
+            s = {c: v for c, v in zip(ids, combo, strict=True) if v}
             self.assertEqual(decide(s, LUMBAR), old_decide(s), s)
 
     def test_rule_parser(self):
@@ -65,12 +65,19 @@ class PacketTests(unittest.TestCase):
         self.assertTrue(answer_correct({"status": "insufficient", "citations": []},
                                        {"status": "insufficient", "citations": [], "problems": []}))
 
-    def test_score_run_skips_failed_claude_runs(self):
+    def test_failed_and_unfinished_claude_runs_count_as_wrong(self):
         case = {"id": "c01", "approve_if": LUMBAR, "expected": {k: {"status": v, "citations": []} for k, v in MET.items()}}
         good = {"answers": {k: {"status": v, "citations": [], "problems": []} for k, v in MET.items()},
                 "decision": "meets_criteria"}
-        s = score_run([case, case | {"id": "c02"}], {"c01": good, "c02": {"error_kind": "claude"}})
-        self.assertEqual((s["answers"]["correct"], s["decisions"]["correct"], s["not_scored"]), (4, 1, ["c02"]))
+        timed_out = {"error": "Claude did not finish within 15 minutes", "error_kind": "claude"}
+        cases = [case, case | {"id": "c02"}, case | {"id": "c03"}]
+        s = score_run(cases, {"c01": good, "c02": timed_out})  # c03: the run stopped before it
+        self.assertEqual((s["answers"]["correct"], s["answers"]["total"], s["answers"]["accuracy"]), (4, 12, 0.333))
+        self.assertEqual((s["decisions"]["correct"], s["decisions"]["total"]), (1, 3))
+        self.assertEqual((s["cases_scored"], s["failed"], s["not_run"]), (3, ["c02"], ["c03"]))
+        self.assertEqual({w["case"] for w in s["wrong"]}, {"c02", "c03"})
+        self.assertIn("did not finish", next(w for w in s["wrong"] if w["case"] == "c02")["got"]["error"])
+        self.assertEqual(score_run(cases[:1], {"c01": good})["answers"]["accuracy"], 1.0)  # the same case alone
 
 
 if __name__ == "__main__":

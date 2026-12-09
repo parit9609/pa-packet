@@ -1,0 +1,6 @@
+# `ruff check .` runs on every push. Likely bugs only (pyflakes, syntax, bugbear); the layout is the code's own.
+target-version = "py312"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = ["E731"]  # a one-line lambda for a small helper is the house style

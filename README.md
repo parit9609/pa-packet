@@ -20,7 +20,15 @@ Needs Python 3.10 or newer. No packages to install (the web app tests are skippe
     python -m unittest discover -s tests -v
     .venv/Scripts/python -m unittest discover -s tests -v     # all tests, after the setup below
 
-GitHub runs every test on each push (`.github/workflows/tests.yml`), with a throwaway FHIR server.
+GitHub runs three jobs on each push (`.github/workflows/tests.yml`). None calls Claude:
+- **test:** `ruff check .` (likely bugs), `mypy`, `pip-audit -r requirements.txt` (known vulnerabilities in the
+  pinned packages), then every test with a throwaway FHIR server. The agent's tests use a fake `claude -p`.
+- **postgres:** every test again in the Docker image, on Postgres.
+- **eval:** builds the 69 test patients with Synthea (cached), loads them into a throwaway FHIR server, runs
+  `scripts/check_mcp_server.py`, then `scripts/replay_eval.py` (below).
+
+Run the same checks here with `.venv/Scripts/python -m pip install -r requirements-dev.txt` and then
+`ruff check .`, `mypy` and `pip-audit -r requirements.txt` from the venv.
 
 ## Start a local FHIR server (needs Docker)
 
@@ -88,7 +96,14 @@ policy's approval rule. Sonnet is the default because it uses less of the plan's
     .venv/Scripts/python scripts/run_eval.py --run baseline                 # every test case, scored
 
 Each case is saved in `output/runs/<run>/` as it finishes; if the plan's usage limit stops a run, run the
-same command later and it picks up where it stopped. Results: [docs/eval_results.md](docs/eval_results.md).
+same command later and it picks up where it stopped. Every case in the run counts in the score: one where
+Claude failed or timed out, and any the run did not reach, count as wrong on every answer and decision until
+the run is finished. Results: [docs/eval_results.md](docs/eval_results.md).
+
+**Without Claude:** `scripts/replay_eval.py` sends every hand label through the same pipeline as if Claude had
+given it (the citation check against the FHIR server, the approval rule, the scoring). It must score 100%;
+anything less means the labels and the pipeline disagree. It is a check of the plumbing, not a score for
+Claude, and its 100% is not an accuracy claim: Claude wrote the labels and no clinician has reviewed them yet.
 
 ## The app (Week 8, then Phase 1)
 Everything happens in the app: create a made-up patient (or load a sample Synthea patient), fill in the
@@ -259,6 +274,8 @@ conservative_care is met)`.
   "Research demo — synthetic data only" on every page
 - [x] Docker: FHIR + app + Postgres from one `docker compose up`; a backup copied to another drive restores into
   an emptied database
+- [x] Tests and CI: the agent and the MCP tools tested with a fake Claude; failed or unfinished runs count as wrong;
+  ruff, mypy and pip-audit on every push; the tests on Postgres; the hand labels replayed through the pipeline
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
@@ -272,5 +289,6 @@ conservative_care is met)`.
 - `tests/` tests
 - `.github/workflows/` the tests GitHub runs on each push
 - `Dockerfile`, `docker-compose.yml`, `.env.example` the Docker setup
+- `requirements-dev.txt`, `ruff.toml`, `mypy.ini` the checks GitHub runs
 - `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`,
   `backups/`

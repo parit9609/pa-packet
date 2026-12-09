@@ -355,8 +355,8 @@ def test_case_of(packet_id):
 
 
 QUEUE_LOCK = threading.Lock()
-QUEUE = []         # [(packet_id, username)] waiting for Claude
-CURRENT = {}       # {"id": packet_id} while Claude drafts it
+QUEUE: list[tuple[str, str]] = []  # [(packet_id, username)] waiting for Claude
+CURRENT: dict[str, str] = {}  # {"id": packet_id} while Claude drafts it
 WORKER = {"thread": None}
 
 
@@ -1071,7 +1071,7 @@ def remove_test_case(request, body):
 
 
 EVAL_LOCK = threading.Lock()
-EVAL = {}  # the evaluation run in progress: run, total, done, by, which, stop
+EVAL: dict = {}  # the evaluation run in progress: run, total, done, by, which, stop
 
 
 def eval_status():
@@ -1105,7 +1105,7 @@ def _run_eval(name, cases, username, stop):
             EVAL["done"] += 1
     try:
         s = evaluation.run(name, cases, agent.DEFAULT_MODEL, stop=stop, progress=progress)
-        log(username, "eval_finished", run=name, scored=s["cases_scored"], not_scored=len(s["not_scored"]),
+        log(username, "eval_finished", run=name, scored=s["cases_scored"], failed=len(s["failed"]), not_run=len(s["not_run"]),
             accuracy=s["answers"]["accuracy"], stopped=stop.is_set())
     except Exception as err:  # noqa: BLE001 - recorded, so people see why the run has no score
         log(username, "eval_finished", run=name, error=f"{type(err).__name__}: {err}")

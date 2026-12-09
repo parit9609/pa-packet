@@ -289,7 +289,7 @@ class WebTests(unittest.TestCase):
             calls.append((name, len(cases)))
             progress(cases[0], {})
             release.wait(5)
-            return {"cases_scored": 1, "not_scored": [c["id"] for c in cases[1:]], "answers": {"accuracy": 1.0}}
+            return {"cases_scored": len(cases), "failed": [], "not_run": [c["id"] for c in cases[1:]], "answers": {"accuracy": 0.1}}
 
         with mock.patch.object(self.web.evaluation, "run", fake_run):
             self.login("sam")
@@ -428,7 +428,7 @@ class WebTests(unittest.TestCase):
                           (2 * 86400, mock.Mock(side_effect=self.web.mcp_server.ToolError("cannot reach the FHIR server"))),
                           (3600, mock.Mock(side_effect=AssertionError("a backup an hour old is new enough")))):
             stop.clear()
-            with mock.patch.object(self.web.backup, "age", lambda: age), mock.patch.object(self.web.backup, "make", make):
+            with mock.patch.object(self.web.backup, "age", lambda age=age: age), mock.patch.object(self.web.backup, "make", make):
                 self.web.auto_backup(stop)
         self.assertEqual(made, ["automatic"])
         logged = {e["action"]: json.loads(e["detail"]) for e in self.web.query("SELECT action, detail FROM audit")}

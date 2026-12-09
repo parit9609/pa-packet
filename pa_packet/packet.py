@@ -29,7 +29,7 @@ def parse_rule(rule):
         nonlocal pos
         if pos >= len(tokens) or (word and tokens[pos].lower() != word.lower()):
             where = "at the end" if pos >= len(tokens) else f"before {tokens[pos]!r}"
-            raise RuleError(f"expected {word or 'a criterion ID'} {where}")
+            raise RuleError(f"expected {word or 'a short name'} {where}")
         pos += 1
         return tokens[pos - 1]
 
@@ -55,7 +55,7 @@ def parse_rule(rule):
             return node
         cid = take()
         if not re.fullmatch(r"[a-z][a-z0-9_]*", cid) or cid.upper() in ("AND", "OR", "NOT"):
-            raise RuleError(f"{cid!r} is not a criterion ID")
+            raise RuleError(f"{cid!r} is not a short name")
         take("is")
         take("met")
         return ("met", cid)

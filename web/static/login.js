@@ -1,19 +1,38 @@
 const form = document.getElementById("login");
 const errorBox = document.getElementById("error");
 const codeField = document.getElementById("code-field");
+const button = form.querySelector("button[type=submit]");
+const reveal = document.getElementById("reveal");
+
+reveal.addEventListener("click", () => {
+  const shown = form.password.type === "text";
+  form.password.type = shown ? "password" : "text";
+  reveal.setAttribute("aria-pressed", String(!shown));
+  reveal.setAttribute("aria-label", shown ? "Show password" : "Hide password");
+});
+
+function say(kind, text) {
+  errorBox.className = `alert ${kind}`;
+  errorBox.textContent = text;
+  errorBox.hidden = false;
+}
+
+function busy(on) {
+  button.disabled = on;
+  button.textContent = on ? "Signing in…" : "Sign in";
+}
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const button = form.querySelector("button");
   const username = form.username.value.trim();
   const password = form.password.value;
   errorBox.hidden = true;
   if (!username || !password) {
-    errorBox.textContent = "Enter your username and password.";
-    errorBox.hidden = false;
+    say("error", "Enter your username and password.");
+    (username ? form.password : form.username).focus();
     return;
   }
-  button.disabled = true;
+  busy(true);
   try {
     const res = await fetch("/api/login", {
       method: "POST",
@@ -25,25 +44,21 @@ form.addEventListener("submit", async (event) => {
       return;
     }
     const data = await res.json().catch(() => ({}));
-    errorBox.textContent = data.error || "Sign-in failed.";
     if (data.need_code) {  // the password was right: ask for the code from the authenticator app
       const first = codeField.hidden;
       codeField.hidden = false;
       form.code.value = "";
-      if (first) errorBox.textContent = "Enter the 6-digit code from your authenticator app.";
-      errorBox.className = first ? "alert info" : "alert error";
-      errorBox.hidden = false;
+      say(first ? "info" : "error", first ? "Enter the 6-digit code from your authenticator app." : data.error || "That code did not work.");
       form.code.focus();
-      button.disabled = false;
+      busy(false);
       return;
     }
+    say("error", data.error || "Sign-in failed. Try again.");
   } catch {
-    errorBox.textContent = "Cannot reach the server.";
+    say("error", "Cannot reach PA-Packet. Check your connection, then try again.");
   }
-  errorBox.className = "alert error";
-  errorBox.hidden = false;
   codeField.hidden = true;
   form.password.value = "";
   form.password.focus();
-  button.disabled = false;
+  busy(false);
 });

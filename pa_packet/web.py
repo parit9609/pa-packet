@@ -837,35 +837,37 @@ def get_packet(request):
     if draft and len(review["answers"]) == len(draft.get("answers") or {}) > 0:
         review["outcome"] = decide({c: a["status"] for c, a in review["answers"].items()}, policy["approve_if"])
     patient = mcp_server._read(req["patient"]) or {"id": req["patient"].split("/")[1]}
+    case = test_case_of(pid)
+    cited = [ref for a in ((draft or {}).get("answers") or {}).values() for ref in a["citations"]]
+    labelled = [ref for e in (case or {}).get("expected", {}).values() for ref in e.get("citations", [])]
     return {
         "id": pid, "request": req, "patient": patient_view(patient), "policy": policy,
-        "current_policy_version": current["version"], "test_case": test_case_of(pid),
+        "current_policy_version": current["version"], "test_case": case,
         "draft": draft, "review": review, "queue": queue_state(pid), "removed": entered_in_error(sr),
         "stale": staleness(draft, req["patient"]),
-        "records": cited_records(draft, req["patient"], day(req["request_date"])) if draft else {},
+        "records": cited_records(cited + labelled, req["patient"], day(req["request_date"])),
         "audit": [e | {"detail": json.loads(e["detail"])} for e in reversed(events)]}
 
 
-def cited_records(draft, patient_ref, request_day):
-    """Each record Claude cited, as the summary it saw (full text for notes). Records that do not exist, belong
-    to someone else, or were entered in error are flagged instead of shown."""
-    out, names = {}, mcp_server._condition_names(patient_ref)
-    for a in (draft.get("answers") or {}).values():
-        for ref in a["citations"]:
-            if ref in out:
-                continue
-            r = mcp_server._read(ref) if mcp_server.REF.match(ref) else None
-            if r is None:
-                out[ref] = {"id": ref, "missing": "no such record"}
-            elif mcp_server._owner(r) != patient_ref:
-                out[ref] = {"id": ref, "missing": "not in this patient's records"}
-            elif entered_in_error(r):
-                out[ref] = {"id": ref, "missing": "removed from the chart after Claude drafted (entered in error)"}
-            else:
-                out[ref] = summarize(r, request_day, names)
-                if r["resourceType"] == "DocumentReference":
-                    out[ref].pop("preview", None)
-                    out[ref]["text"] = note_text(r)
+def cited_records(refs, patient_ref, request_day):
+    """Each record cited by Claude or by the test-case labels, as the summary Claude saw (full text for notes).
+    Records that do not exist, belong to someone else, or were entered in error are flagged instead of shown."""
+    out, names = {}, mcp_server._condition_names(patient_ref) if refs else {}
+    for ref in refs:
+        if ref in out:
+            continue
+        r = mcp_server._read(ref) if mcp_server.REF.match(ref) else None
+        if r is None:
+            out[ref] = {"id": ref, "missing": "there is no such record"}
+        elif mcp_server._owner(r) != patient_ref:
+            out[ref] = {"id": ref, "missing": "it is not in this patient's records"}
+        elif entered_in_error(r):
+            out[ref] = {"id": ref, "missing": "it was removed from the chart (entered in error)"}
+        else:
+            out[ref] = summarize(r, request_day, names)
+            if r["resourceType"] == "DocumentReference":
+                out[ref].pop("preview", None)
+                out[ref]["text"] = note_text(r)
     return out
 
 
@@ -951,7 +953,7 @@ def label_test_case(request, body):
     if policy is None:
         return error("No such packet.", 404)
     if any(evaluation.packet_of(c) == pid for c in evaluation.file_cases()):
-        return error("This test case comes from eval/cases.json; change it there.", 400)
+        return error("This is a built-in test case. It cannot be changed in the app.", 400)
     summary = str(body.get("summary") or "").strip()[:300]
     if not summary:
         return error("Describe the case in one line.", 400)
@@ -1165,11 +1167,22 @@ def make_backup(request, body):
 
 def audit_log(request):
     rows = query("SELECT * FROM audit ORDER BY id DESC LIMIT 1000")
-    return {"events": [e | {"detail": json.loads(e["detail"])} for e in rows]}
+    packets, patients = {}, {}
+    try:  # names for the page; the log itself keeps only IDs
+        patients = {f"Patient/{p['id']}": patient_view(p, set())["name"]
+                    for p in fhir_search("Patient?" + urllib.parse.urlencode({"_elements": "name", "_count": 500}))}
+        packets = {sr["id"]: {"patient": patients.get(sr.get("subject", {}).get("reference")), "service": name(sr.get("code"))}
+                   for sr, _ in all_requests()}
+    except (mcp_server.ToolError, urllib.error.HTTPError):
+        pass  # the FHIR server is down: the log still shows, without names
+    return {"events": [e | {"detail": json.loads(e["detail"])} for e in rows], "packets": packets, "patients": patients}
 
 
 async def tool_error(request, exc):
-    return error(str(exc), 502 if "cannot reach" in str(exc) else 400)
+    if "cannot reach" in str(exc):
+        return error("The patient record server is not answering. Try again in a minute; if it keeps happening, "
+                     "tell whoever runs PA-Packet.", 502)
+    return error(str(exc), 400)
 
 
 async def policy_error(request, exc):
@@ -1179,9 +1192,11 @@ async def policy_error(request, exc):
 ERROR_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · PA-Packet</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><main class="login-page"><div class="card login-card">
-<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
-<h1>{title}</h1><p>{text}</p><p><a class="btn primary" href="/app">Go to the app</a></p>
+<body><main class="error-page"><div class="error-card">
+<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>PA-Packet</a>
+<span class="tile"><svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>
+<h1>{title}</h1><p>{text}</p>
+<div class="toolbar"><a class="btn primary" href="/app">Go to the app</a><a class="btn" href="/">Home page</a></div>
 </div></main></body></html>"""
 
 

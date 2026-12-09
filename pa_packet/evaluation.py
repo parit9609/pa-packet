@@ -1,6 +1,6 @@
 """Test cases and evaluation runs, shared by the app and scripts/run_eval.py.
 
-A test case is a packet with hand-labeled answers: the 44 in eval/cases.json, plus any marked in the app
+A test case is a packet with hand-labeled answers: those in eval/cases.json, plus any marked in the app
 (output/test_cases.json). Each case carries the approval rule its labels were made under.
 """
 import json
@@ -19,10 +19,11 @@ APP = ROOT / "output" / "test_cases.json"
 
 def file_cases():
     spec = json.loads(FILE.read_text(encoding="utf-8"))
-    policy = json.loads((ROOT / spec["criteria"]).read_text(encoding="utf-8"))
+    paths = {c.get("criteria", spec["criteria"]) for c in spec["cases"]}  # a case may name its own criteria file
+    policy = {p: json.loads((ROOT / p).read_text(encoding="utf-8")) for p in paths}
     return [{"id": c["id"], "request": f"ServiceRequest/{c['id']}-mri", "summary": c["summary"], "source": "file",
-             "policy": {"cpt": policy["cpt"], "version": 1}, "approve_if": policy["approve_if"],
-             "expected": c["expected"]} for c in spec["cases"]]
+             "policy": {"cpt": p["cpt"], "version": 1}, "approve_if": p["approve_if"], "expected": c["expected"]}
+            for c in spec["cases"] for p in [policy[c.get("criteria", spec["criteria"])]]]
 
 
 def app_cases():

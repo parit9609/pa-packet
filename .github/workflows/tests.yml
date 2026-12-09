@@ -1,5 +1,5 @@
 # Runs every test on each push and pull request, with a throwaway FHIR server for the live chart tests.
-# Not run here: Claude (scripts/run_eval.py needs a Claude plan) and the 44 Synthea test patients
+# Not run here: Claude (scripts/run_eval.py needs a Claude plan) and the Synthea test patients
 # (scripts/check_mcp_server.py needs them built); run those on your own machine.
 name: tests
 on: [push, pull_request]

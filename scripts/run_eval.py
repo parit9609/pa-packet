@@ -1,6 +1,6 @@
 """Week 6: run the agent on the hand-labeled test cases and score it. The same run can be started in the app.
 
-Test cases: the 44 in eval/cases.json plus any marked in the app. Each case is saved as it finishes, so a run
+Test cases: those in eval/cases.json plus any marked in the app. Each case is saved as it finishes, so a run
 stopped by the plan's usage limit resumes where it left off.
 
     .venv/Scripts/python scripts/run_eval.py --run baseline                  # every test case

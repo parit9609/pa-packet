@@ -32,12 +32,12 @@ class PolicyTests(unittest.TestCase):
 
     def test_bad_policies_are_refused(self):
         for change, message in [
-            ({"cpt": "7372"}, "CPT"), ({"sources": []}, "source"),
+            ({"cpt": "7372"}, "Procedure code"), ({"sources": []}, "source"),
             ({"sources": [{"name": "x", "url": "javascript:alert(1)"}]}, "http"),
             ({"approve_if": "xray is met AND"}, "Approval rule"),
             ({"approve_if": "xray is met AND mri_done is met"}, "do not exist: mri_done"),
-            ({"criteria": KNEE["criteria"] + [KNEE["criteria"][0]]}, "Two criteria"),
-            ({"criteria": [KNEE["criteria"][0] | {"id": "Bad id"}]}, "Criterion ID"),
+            ({"criteria": KNEE["criteria"] + [KNEE["criteria"][0]]}, "Two questions"),
+            ({"criteria": [KNEE["criteria"][0] | {"id": "Bad id"}]}, "Short name"),
             ({"criteria": [KNEE["criteria"][0] | {"met": ""}]}, "xray: when the answer is met is required"),
             ({"criteria": [KNEE["criteria"][0] | {"findings": ["a"], "red_flags": ["b"]}]}, "one list"),
             ({"service": "x" * 161}, "too long"),

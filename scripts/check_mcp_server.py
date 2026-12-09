@@ -1,4 +1,4 @@
-"""Check every MCP tool output against eval/cases.json for all 44 cases, and that bad input is refused.
+"""Check every MCP tool output against every case in eval/cases.json, and that bad input is refused.
 
 Needs the FHIR server running with the cases loaded (scripts/build_cases.py --load ...).
 

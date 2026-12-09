@@ -35,7 +35,7 @@ before then, back it up first, then let Compose recreate it and put the records 
     docker compose up -d
     .venv/Scripts/python -m pa_packet.backup restore output/backups/<the file it just made> --yes
 
-## Build the 44 test patients (needs Docker)
+## Build the 69 test patients (needs Docker)
 Synthea runs in a Java container, so Java need not be installed. In Git Bash on Windows, put
 `MSYS_NO_PATHCONV=1` before `docker run`.
 
@@ -44,9 +44,13 @@ Synthea runs in a Java container, so Java need not be installed. In Git Bash on 
     python scripts/build_cases.py --load http://localhost:8080/fhir
 
 The script keeps only Synthea patients with nothing that could change a label (no back pain, cancer,
-recent pain medicine, therapy or fever), adds each case's records from `eval/cases.json`, checks every
-hand-written answer against the real record IDs, and loads the bundles. Case-to-patient mapping:
-`output/cases/manifest.json`.
+recent pain medicine, therapy or fever, and for a knee case nothing about the knee), adds each case's
+records from `eval/cases.json`, checks every hand-written answer against the real record IDs, and loads
+the bundles. Patients are taken in file order, so a case added at the end never moves an earlier one.
+Case-to-patient mapping: `output/cases/manifest.json`.
+
+The 69 cases: 53 lumbar MRI (`c01` to `c53`; `c45` on are the harder ones added after Week 7) and 16 knee
+MRI (`k01` to `k16`). A case uses the top-level `criteria` file unless it names its own.
 
 ## Let Claude read the records (MCP server)
 A read-only server with 5 tools: `get_policy` (the approved rules for a request's service, found by
@@ -56,7 +60,7 @@ or submit anything. Claude runs on your Claude plan, so no API key is needed.
 
     python -m venv .venv
     .venv/Scripts/python -m pip install -r requirements.txt     # .venv/bin/python on Mac/Linux
-    .venv/Scripts/python scripts/check_mcp_server.py            # checks every tool against the 44 cases
+    .venv/Scripts/python scripts/check_mcp_server.py            # checks every tool against all 69 cases
 
 **Claude Code:** `.mcp.json` registers the server. Run `claude` in this folder once and approve
 `pa-packet`. To fill one case without prompts:
@@ -80,7 +84,7 @@ where this folder is), then restart Desktop:
 policy's approval rule. Sonnet is the default because it uses less of the plan's usage limit.
 
     .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri          # one packet, printed
-    .venv/Scripts/python scripts/run_eval.py --run baseline                 # all 44, scored
+    .venv/Scripts/python scripts/run_eval.py --run baseline                 # every test case, scored
 
 Each case is saved in `output/runs/<run>/` as it finishes; if the plan's usage limit stops a run, run the
 same command later and it picks up where it stopped. Results: [docs/eval_results.md](docs/eval_results.md).
@@ -108,7 +112,7 @@ Roles, checked by the server on every request:
 - Chart records: pick from a short list of verified codes or type a name. Dates cannot be in the
   future. An edit saves a new version of the record (the FHIR server keeps the old one). Remove marks
   a record "entered in error" with a reason: it stays in the history, but Claude no longer sees it.
-- Test-case patients are locked (the 44 from the file and any marked in the app), so the evaluation
+- Test-case patients are locked (the 69 from the file and any marked in the app), so the evaluation
   stays valid.
 - A packet cannot be approved if the chart changed after Claude drafted it, or if a newer version of
   the policy was approved since; ask Claude to redraft.
@@ -141,7 +145,7 @@ conservative_care is met)`.
   every criterion. Each citation is checked against the chart, and the patient's chart is locked while
   the test case exists. Saved in `output/test_cases.json`.
 - **Run the evaluation:** the Evaluation page runs Claude on all test cases, only the app's, or only
-  the 44 from the file, shows progress, can stop a run, and lists every run's score and wrong answers.
+  the 69 from the file, shows progress, can stop a run, and lists every run's score and wrong answers.
   `scripts/run_eval.py` runs the same thing from the terminal. Drafts made from a packet's own page are
   kept; evaluation drafts do not replace them.
 - **Print or save as PDF:** the link on a packet's page opens a print view (patient, request, policy
@@ -182,6 +186,8 @@ conservative_care is met)`.
 - [x] Week 5: first agent that fills one form with citations
 - [x] Week 6: eval suite and baseline score
 - [x] Week 7: fix the top 3 failures (none to fix: 352/352 over two runs; the test set needs harder cases, see [results](docs/eval_results.md))
+- [x] After Week 7: 25 harder cases (9 lumbar traps, 16 knee MRI) and an Opus run; both models scored 100%,
+  so the cases still need a clinician's review ([label review sheet](docs/label_review.md), [results](docs/eval_results.md))
 - [x] Week 8: review screen and audit log
 - [x] Phase 1: patients, charts, requests, users and roles, all in the app
 - [x] Phase 2: coverage policies in the app, with versions and approval; knee MRI as a second service

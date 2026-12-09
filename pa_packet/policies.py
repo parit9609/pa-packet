@@ -52,7 +52,7 @@ def validate(p):
         raise PolicyError("Send a policy.")
     cpt = _text(p, "cpt", "CPT code", 5).upper()
     if not CPT.fullmatch(cpt):
-        raise PolicyError("CPT code: 5 characters, like 72148.")
+        raise PolicyError("Procedure code: 5 characters, like 72148.")
     out = {"cpt": cpt, "service": _text(p, "service", "Service name", 160)}
     if note := _text(p, "note", "Note", 3000, required=False):
         out["note"] = note
@@ -70,14 +70,14 @@ def validate(p):
     rule = _text(p, "approve_if", "Approval rule", 1000)
     criteria = p.get("criteria")
     if not isinstance(criteria, list) or not 1 <= len(criteria) <= 12:
-        raise PolicyError("A policy needs 1 to 12 criteria.")
+        raise PolicyError("A policy needs 1 to 12 questions.")
     out["approve_if"], out["criteria"] = rule, []
     for c in criteria:
         cid = _text(c, "id", "Criterion ID", 40)
         if not CRITERION_ID.fullmatch(cid) or cid.upper() in ("AND", "OR", "NOT"):
-            raise PolicyError(f"Criterion ID {cid!r}: 2 to 40 of a-z, 0-9 and _, starting with a letter.")
+            raise PolicyError(f"Short name {cid!r}: 2 to 40 lowercase letters, digits and _, starting with a letter.")
         if any(x["id"] == cid for x in out["criteria"]):
-            raise PolicyError(f"Two criteria have the ID {cid}.")
+            raise PolicyError(f"Two questions have the short name {cid}.")
         item = {"id": cid, "question": _text(c, "question", f"{cid}: question", 500)}
         if counts := _text(c, "counts", f"{cid}: what counts", 2000, required=False):
             item["counts"] = counts
@@ -87,7 +87,7 @@ def validate(p):
                 raise PolicyError(f"{cid}: the list takes at most 20 items.")
             if items := [i for i in (_text({"i": i}, "i", f"{cid}: list item", 300, required=False) for i in items) if i]:
                 if any(k in item for k in LISTS):
-                    raise PolicyError(f"{cid}: one list per criterion.")
+                    raise PolicyError(f"{cid}: one list per question.")
                 item[key] = items
         for key, label in (("met", "met"), ("not_met", "not met"), ("insufficient", "insufficient")):
             item[key] = _text(c, key, f"{cid}: when the answer is {label}", 2000)
@@ -99,7 +99,7 @@ def validate(p):
     except RuleError as err:
         raise PolicyError(f"Approval rule: {err}.") from None
     if unknown := used - {c["id"] for c in out["criteria"]}:
-        raise PolicyError(f"The approval rule names criteria that do not exist: {', '.join(sorted(unknown))}.")
+        raise PolicyError(f"The approval rule names questions that do not exist: {', '.join(sorted(unknown))}.")
     return out
 
 

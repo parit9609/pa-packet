@@ -211,7 +211,7 @@ class WebTests(unittest.TestCase):
             self.login("sam")
             self.assertEqual(label("r-1", good).status_code, 403)  # labelling is a reviewer's job
             self.login("rita")
-            self.assertEqual(label("c01-mri", good).status_code, 400)  # the 44 live in eval/cases.json
+            self.assertEqual(label("c01-mri", good).status_code, 400)  # these live in eval/cases.json
             self.assertEqual(label("r-1", good | {"summary": ""}).status_code, 400)
             missing = copy.deepcopy(good)
             del missing["expected"]["red_flag"]
@@ -233,7 +233,7 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/packets/r-1/test-case/remove", json={}).status_code, 404)
 
     def test_evaluation_runs_from_the_app(self):
-        release, calls = threading.Event(), []
+        release, calls, n = threading.Event(), [], len(self.web.evaluation.file_cases())
 
         def fake_run(name, cases, model, stop=None, progress=None):
             calls.append((name, len(cases)))
@@ -250,18 +250,18 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/eval/start", json={"cases": "file"}).status_code, 200)
             self.assertEqual(self.client.post("/api/eval/start", json={"cases": "file"}).status_code, 409)
             running = self.client.get("/api/eval").json()["running"]
-            self.assertEqual((running["total"], running["by"]), (44, "rita"))
+            self.assertEqual((running["total"], running["by"]), (n, "rita"))
             self.assertEqual(self.client.post("/api/eval/stop", json={}).status_code, 200)
             release.set()
             for _ in range(50):
                 if not self.web.EVAL:
                     break
                 time.sleep(0.05)
-        self.assertEqual(calls[0][1], 44)
+        self.assertEqual(calls[0][1], n)
         self.assertIsNone(self.client.get("/api/eval").json()["running"])
         finished = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'eval_finished'")[0]["detail"])
         self.assertTrue(finished["stopped"])
-        self.assertEqual(len(self.client.get("/api/eval").json()["cases"]), 44)
+        self.assertEqual(len(self.client.get("/api/eval").json()["cases"]), n)
 
     def test_a_draft_from_the_packet_page_beats_a_newer_evaluation_draft(self):
         runs = self.web.agent.RUNS

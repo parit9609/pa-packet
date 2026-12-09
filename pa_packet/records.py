@@ -33,7 +33,8 @@ CODES = {  # checked against tx.fhir.org and RxNav on 2026-12-07; the knee codes
     "heart_rate": (LOINC, "8867-4", "Heart rate"),
     "body_weight": (LOINC, "29463-7", "Body weight"),
     "progress_note": (LOINC, "11506-3", "Progress note"),
-    "mri_lumbar": (CPT, "72148", "MRI lumbar spine without contrast"),  # used by scripts/build_cases.py
+    "mri_lumbar": (CPT, "72148", "MRI lumbar spine without contrast"),  # these two: scripts/build_cases.py
+    "mri_knee": (CPT, "73721", "MRI joint of lower extremity without contrast"),
 }
 DOSE = {"ibuprofen": "600 mg by mouth three times a day with food",
         "naproxen": "500 mg by mouth twice a day with food",

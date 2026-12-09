@@ -3,28 +3,52 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e7490">
   <title>PA-Packet</title>
+  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#view">Skip to content</a>
-  <header class="app-header">
-    <div class="wrap">
-      <a class="brand" href="#/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#/">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PA-Packet
+      </a>
       <nav class="app-nav" aria-label="Main">
-        <a href="#/" data-route="packets">Packets</a>
-        <a href="#/patients" data-route="patients">Patients</a>
-        <a href="#/policies" data-route="policies">Policies</a>
-        <a href="#/eval" data-route="eval">Evaluation</a>
-        <a href="#/audit" data-route="audit">Audit log</a>
-        <a href="#/users" data-route="users" data-perm="manage_users" hidden>Users</a>
-        <a href="#/backups" data-route="backups" data-perm="backup" hidden>Backups</a>
+        <a href="#/" data-route="packets"><span data-icon="file-check"></span>Packets</a>
+        <a href="#/patients" data-route="patients"><span data-icon="users"></span>Patients</a>
+        <a href="#/policies" data-route="policies"><span data-icon="book"></span>Coverage policies</a>
+        <a href="#/eval" data-route="eval"><span data-icon="chart"></span>Evaluation</a>
+        <a href="#/audit" data-route="audit"><span data-icon="history"></span>Activity log</a>
+        <div class="nav-label" data-perm="manage_users" hidden>Administration</div>
+        <a href="#/users" data-route="users" data-perm="manage_users" hidden><span data-icon="shield"></span>Users</a>
+        <a href="#/backups" data-route="backups" data-perm="backup" hidden><span data-icon="archive"></span>Backups</a>
       </nav>
-      <div class="user"><a href="#/account" id="who" class="small"></a><button class="btn small" id="signout" type="button">Sign out</button></div>
+      <div class="sidebar-foot">
+        <a class="user-card" href="#/account" data-route="account">
+          <span class="avatar" id="avatar" aria-hidden="true"></span>
+          <span><strong id="who-name"></strong><span class="muted small" id="who-role"></span><span class="visually-hidden"> · My account</span></span>
+        </a>
+        <button class="btn ghost block" id="signout" type="button"><span data-icon="log-out"></span>Sign out</button>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+    <div class="main-col">
+      <header class="topbar">
+        <button class="icon-btn" id="menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu"><span data-icon="menu"></span></button>
+        <a class="brand" href="#/">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          PA-Packet
+        </a>
+      </header>
+      <div class="synthetic-banner" role="note"><span data-icon="info"></span>Synthetic data only. Never enter a real person's information.</div>
+      <main class="content" id="view" tabindex="-1"></main>
     </div>
-  </header>
-  <div class="synthetic-banner" role="note">Synthetic data only. Never enter a real person's information.</div>
-  <main class="wrap" id="view" tabindex="-1"></main>
+  </div>
+  <div class="toasts" id="toasts"></div>
 </body>
 </html>

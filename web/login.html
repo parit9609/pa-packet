@@ -3,35 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f2a33">
   <title>Sign in · PA-Packet</title>
+  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/login.js" defer></script>
 </head>
 <body>
-  <main class="login-page">
-    <div class="card login-card">
-      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">PA</span>PA-Packet</a>
-      <h1>Sign in</h1>
-      <p class="muted small">Reviewers only. Accounts are created by an administrator.</p>
-      <form id="login" novalidate>
-        <div class="field">
-          <label for="username">Username</label>
-          <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-        </div>
-        <div class="field">
-          <label for="password">Password</label>
-          <input type="password" id="password" name="password" autocomplete="current-password" required>
-        </div>
-        <div class="field" id="code-field" hidden>
-          <label for="code">6-digit code from your authenticator app</label>
-          <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7">
-        </div>
-        <div id="error" class="alert error" role="alert" hidden></div>
-        <button class="btn primary block" type="submit">Sign in</button>
-      </form>
-      <p class="muted small foot">No account? Ask an admin to add you. The first admin is created on the server with
-        <code>python -m pa_packet.web adduser NAME</code>.</p>
-    </div>
-  </main>
+  <div class="auth">
+    <aside class="auth-aside">
+      <a class="brand" href="/">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0891b2"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PA-Packet
+      </a>
+      <h2>Every answer comes with its evidence.</h2>
+      <ul>
+        <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Each answer links to the record it rests on.</li>
+        <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Missing evidence is flagged, never guessed.</li>
+        <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>A person approves every packet.</li>
+      </ul>
+      <p class="foot">Research demo with synthetic patients only. Not medical or billing advice.</p>
+    </aside>
+    <main class="auth-main">
+      <div class="auth-card">
+        <a class="brand" href="/">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          PA-Packet
+        </a>
+        <h1>Sign in</h1>
+        <p class="lede">Use the account your administrator gave you.</p>
+        <form id="login" novalidate>
+          <div class="field">
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="password-wrap">
+              <input type="password" id="password" name="password" autocomplete="current-password" required>
+              <button class="icon-btn" type="button" id="reveal" aria-label="Show password" aria-pressed="false" aria-controls="password">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="field" id="code-field" hidden>
+            <label for="code">6-digit code from your authenticator app</label>
+            <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7">
+          </div>
+          <div id="error" class="alert error" role="alert" hidden></div>
+          <button class="btn primary block" type="submit">Sign in</button>
+        </form>
+        <p class="foot">No account? Ask your administrator to add you.</p>
+        <a class="back-home" href="/"><svg class="icon sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Back to the home page</a>
+      </div>
+    </main>
+  </div>
 </body>
 </html>

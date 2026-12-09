@@ -90,15 +90,21 @@ def make_resource(rec, patient, request):
     return r
 
 
-def mri_order(case, patient, request):
+ORDERS = {"72148": ("mri_lumbar", ("low_back_pain", "sciatica"), "Low back pain"),  # cpt: code, reasons, fallback
+          "73721": ("mri_knee", ("knee_pain", "meniscus_tear", "acl_injury"), "Knee pain")}
+KNEE_WORDS = ("knee", "cruciate", "menisc", "patell")
+
+
+def mri_order(case, cpt, patient, request):
+    code, reasons, fallback = ORDERS[cpt]
     current = [r["id"] for r in case["records"] if r["id"].startswith("Condition/")
-               and r.get("code") in ("low_back_pain", "sciatica") and "abated" not in r]
+               and r.get("code") in reasons and "abated" not in r]
     sr = {"resourceType": "ServiceRequest", "id": f"{case['id']}-mri", "status": "active", "intent": "order",
-          "code": cc("mri_lumbar"), "subject": patient, "authoredOn": request.isoformat()}
+          "code": cc(code), "subject": patient, "authoredOn": request.isoformat()}
     if current:
         sr["reasonReference"] = [{"reference": current[0]}]
     else:
-        sr["reasonCode"] = [{"text": "Low back pain"}]
+        sr["reasonCode"] = [{"text": fallback}]
     return sr
 
 
@@ -128,27 +134,32 @@ def main():
     spec = json.loads((ROOT / "eval/cases.json").read_text(encoding="utf-8"))
     request = date.fromisoformat(spec["request_date"])
     cases = spec["cases"]
+    cpt = {p: json.loads((ROOT / p).read_text(encoding="utf-8"))["cpt"]
+           for p in {c.get("criteria", spec["criteria"]) for c in cases}}
 
     files = sorted(f for f in args.synthea.glob("*.json")
                    if not f.name.startswith(("hospitalInformation", "practitionerInformation")))
-    clean = []
-    for f in files:
-        bundle = json.loads(f.read_text(encoding="utf-8"))
-        if not problems_with_base(bundle, request):
-            clean.append((f, bundle))
-        if len(clean) == len(cases):
-            break
-    if len(clean) < len(cases):
-        sys.exit(f"only {len(clean)} clean patients for {len(cases)} cases; generate more with Synthea")
+    pool = ((f, b) for f in files if not problems_with_base(b := json.loads(f.read_text(encoding="utf-8")), request))
+    # Patients are taken in file order, so adding cases at the end never moves an earlier case to another patient.
+    # shortcut: a patient the app already loaded as a sample is not skipped; check before loading new cases
+    picked = []
+    for case in cases:
+        knee = cpt[case.get("criteria", spec["criteria"])] == "73721"  # a knee case also needs no knee history
+        pick = next(((f, b) for f, b in pool if not knee or not any(w in json.dumps(b).lower() for w in KNEE_WORDS)),
+                    None)
+        if pick is None:
+            sys.exit(f"only {len(picked)} clean patients for {len(cases)} cases; generate more with Synthea")
+        picked.append(pick)
 
     args.out.mkdir(parents=True, exist_ok=True)
     manifest = []
-    for case, (f, bundle) in zip(cases, clean):
+    for case, (f, bundle) in zip(cases, picked):
         patient = next(e for e in bundle["entry"] if e["resource"]["resourceType"] == "Patient")
         subject = {"reference": patient["fullUrl"]}
         for e in bundle["entry"]:  # PUT keeps Synthea's ids, so citations match what the server stores
             e["request"] = {"method": "PUT", "url": f"{e['resource']['resourceType']}/{e['resource']['id']}"}
-        added = [make_resource(rec, subject, request) for rec in case["records"]] + [mri_order(case, subject, request)]
+        added = [make_resource(rec, subject, request) for rec in case["records"]] + \
+                [mri_order(case, cpt[case.get("criteria", spec["criteria"])], subject, request)]
         bundle["entry"] += [entry(r) for r in added]
 
         ids = [f"{e['resource']['resourceType']}/{e['resource']['id']}" for e in bundle["entry"]]

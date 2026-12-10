@@ -77,3 +77,67 @@ follows the policy as written, and a clinician may disagree.
 69 cases with an agree/disagree column. Fix any label they disagree with and rerun. After that, add cases
 written by someone other than Claude, ideally drawn from real (de-identified) denial reasons from the
 billing staff interviews.
+
+## Phase 4: a local model through Ollama (2026-12-09 and 10)
+**Setup.** Qwen 2.5 7B (Q4_K_M) served by Ollama 0.40.21 in Docker on a laptop GPU (RTX 3050, 4 GB), with
+`temperature 0` and a 32k context. It got the same prompt, the same five pa-packet tools (the MCP server in the
+same process) and nothing else, and every answer went through the same `check_answer` re-check and scoring.
+Nothing left the machine. Run it again with:
+
+    docker compose --profile local-model up -d ollama
+    docker compose exec ollama ollama pull qwen2.5:7b
+    .venv/Scripts/python scripts/run_eval.py --run local-qwen25-7b --model ollama:qwen2.5:7b --workers 1 --cases file
+
+| Run | Model | Cases | Answers right | Decisions right | Citations given | Pass the check | Are labeled records | Time per case |
+|---|---|---|---|---|---|---|---|---|
+| baseline + hard-sonnet | Sonnet | the 69 in the file | 260/260 | 69/69 | 395 | 395 (100%) | 322 (82%) | 17–31 s |
+| opus | Opus | the 69 in the file | 260/260 | 69/69 | 415 | 415 (100%) | 334 (80%) | 19–33 s |
+| local-qwen25-7b | Qwen 2.5 7B | the 69 in the file | **78/260 (30%)** | **15/69 (22%)** | 78 | 78 (100%) | 59 (76%) | 78–441 s, median about 2 min |
+
+The Claude rows are the saved runs above, scored again on the 69 file cases with today's scoring, which also
+counts citations. Their answers did not change.
+
+By criterion, the local model got:
+
+| Criterion | Right |
+|---|---|
+| pain_duration | 11/53 |
+| conservative_care | 28/69 |
+| recent_evaluation | 17/53 |
+| red_flag | 12/53 |
+| xray | 9/16 |
+| exam_findings | 1/16 |
+
+**What went wrong.**
+- **It mostly answered "insufficient", with no citation:** 167 of its 244 readable answers, against 42 of 260 in
+  the labels. One case traced turn by turn (`c02`) shows why. It called the tools correctly, but searched with
+  `within_days: 0`, so every search came back empty. It then guessed a note ID (`DocumentReference/c02-note`),
+  which the server refused, and answered "insufficient" to all four criteria. In the last 10 knee cases
+  (`k07` to `k16`, the only ones with a saved log) it tried a made-up note ID in every case, so it missed
+  what only the notes say.
+- **5 of 69 replies could not be read** (`c50`, `k03`, `k06`, `k07`, `k10`): two JSON answers, with chat-template
+  text between them and different statuses in each. Every answer in those cases counts as wrong. (Those saved
+  results say "Claude's reply was not a JSON object". The message now says "The model's reply".)
+- **5 answers broke the citation rule:** met or not_met with no record cited.
+- **Decisions:** of the 54 wrong, 39 were "needs more information" where the labels give a decision. 8 were
+  "does not meet" where the labels say it meets. 1 (`k11`) was "meets criteria" where the labels say more
+  information is needed, because it called physical therapy enough that the label does not. 5 had no decision.
+
+The citations it did give all pass the check, so it did not make up records it cited. It just cited very
+few. Claude cited about 5 times as many records and got every answer right.
+
+**Run notes.** The first attempt stopped partway: Ollama's saved-prompt cache grew by about 100 MB a case until
+RAM ran out and the model runner died, so `c28` to `c53` timed out. `LLAMA_ARG_CACHE_RAM=0` in
+`docker-compose.yml` fixed it, and those cases were run again. A second stop came when the FHIR server went
+down at `k08`. The run resumed there, and every one of the 69 cases has a saved answer.
+
+**Decision: do not promote it.** 30% of answers and 22% of decisions is nowhere near Claude's 100% on the same
+cases, and it gives about a fifth as many citations. Claude Code stays the reference and the only model the
+app uses. The local backend stays as an experiment (`--model ollama:<name>`). A larger model (Qwen 2.5 14B
+or more) would need more GPU memory than this laptop has. Changing the prompt for one model would make the
+comparison unfair, so neither was tried here.
+
+**Caveat:** the labels were written with Claude, so a Claude-family model starts with an edge. A clinician
+review ([label_review.md](label_review.md)) is still needed before either score means accuracy. That does not
+explain this gap, though. Most of the local model's misses are empty searches and unread notes, not
+disagreements about the rules.

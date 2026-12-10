@@ -217,6 +217,9 @@ conservative_care is met)`.
 - **Print or save as PDF:** the link on a packet's page opens a print view (patient, request, policy
   version, every answer with its evidence, the decision and the audit trail). Use the browser's Print
   and pick "Save as PDF".
+- **Local model (experiment):** `scripts/run_eval.py --model ollama:qwen2.5:7b` runs the evaluation on a model
+  served by Ollama on this machine, with the same prompt, tools and checks. It scored 30% of answers and 22% of
+  decisions against Claude's 100%, so the app keeps using Claude ([results](docs/eval_results.md)).
 
 ## Safety (Phase 4)
 - **Two-step sign-in:** on My account, anyone can turn on codes from an authenticator app (Google
@@ -276,6 +279,8 @@ conservative_care is met)`.
   an emptied database
 - [x] Tests and CI: the agent and the MCP tools tested with a fake Claude; failed or unfinished runs count as wrong;
   ruff, mypy and pip-audit on every push; the tests on Postgres; the hand labels replayed through the pipeline
+- [x] Local model: Qwen 2.5 7B through Ollama on the 69 cases, same tools and checks: 78/260 answers, 15/69
+  decisions, against 260/260 for Sonnet and Opus. Not promoted; Claude stays the reference ([results](docs/eval_results.md))
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 

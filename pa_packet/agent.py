@@ -182,7 +182,7 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
     try:
         reply = parse_reply(out.get("result") or "")
     except ValueError as err:
-        return result | {"error": f"Claude's reply was not a JSON object ({err})", "error_kind": "reply",
+        return result | {"error": f"The model's reply was not a JSON object ({err})", "error_kind": "reply",
                          "reply": (out.get("result") or "")[:2000]}
     answers = {}
     for criterion in policy["criteria"]:

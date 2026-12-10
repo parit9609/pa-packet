@@ -95,8 +95,8 @@ policy's approval rule. Sonnet is the default because it uses less of the plan's
     .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri          # one packet, printed
     .venv/Scripts/python scripts/run_eval.py --run baseline                 # every test case, scored
 
-Each case is saved in `output/runs/<run>/` as it finishes; if the plan's usage limit stops a run, run the
-same command later and it picks up where it stopped. Every case in the run counts in the score: one where
+Each case is saved in the app's database (the `drafts` table, under the run's name) as it finishes; if the
+plan's usage limit stops a run, run the same command later and it picks up where it stopped. Every case in the run counts in the score: one where
 Claude failed or timed out, and any the run did not reach, count as wrong on every answer and decision until
 the run is finished. Results: [docs/eval_results.md](docs/eval_results.md).
 
@@ -136,8 +136,22 @@ Roles, checked by the server on every request:
 - When the person approving also entered that patient's chart, the audit log says so.
 - Synthetic data only: the app asks you to confirm every new patient is made up.
 
-It needs the FHIR server running. Accounts, sessions and the audit log live in `output/app.db`
-(SQLite), or in Postgres when the app runs in Docker (below).
+It needs the FHIR server running. Its database is `output/app.db` (SQLite), or Postgres when the app runs in
+Docker (below). Seven tables:
+
+| Table | Holds |
+|---|---|
+| `users`, `sessions`, `audit` | accounts, sign-ins, and the append-only audit log (packet reviews are read from it) |
+| `policy_versions` | every version of every coverage policy, one row each |
+| `drafts` | every agent result: drafts asked for on a packet's page (run `app`) and each evaluation run's answers |
+| `eval_runs` | each evaluation run's score |
+| `test_cases` | test cases marked in the app (the 69 in `eval/cases.json` stay in the repo) |
+
+A policy, a draft, a score and a test case's labels are kept whole as JSON text, so the same SQL runs on SQLite
+and Postgres. Patients and their records stay on the FHIR server. Until 2026-12-10 the policies, drafts, scores
+and test cases were files in `output/` (`policies/`, `runs/`, `test_cases.json`). The app copies them into its
+database once, the first time it starts on that database, and logs `files_imported`. The files are left as
+they were, and you can delete them once you have checked the app.
 
 ## Run everything in Docker (FHIR + app + Postgres)
 Free and local: three containers on your own machine, nothing hosted. The `web/` pages on Vercel are
@@ -152,9 +166,11 @@ static only; they are not the app.
   2.1.296. It listens on 127.0.0.1:8000 only. `db` is Postgres 17.12 with no port on the host. `fhir` is
   unchanged (HAPI v9.0.0-1, records in the `fhir-data` volume).
 - Accounts, sessions and the audit log are in Postgres (volume `db-data`); the audit log is append-only
-  there too (a trigger refuses UPDATE, DELETE and TRUNCATE). Backups, policies, test cases and Claude's runs
-  stay in `./output`, shared with the venv app. Accounts are not copied over from `output/app.db`: add them
-  again with `adduser`.
+  there too (a trigger refuses UPDATE, DELETE and TRUNCATE). So are the policies, test cases, drafts and
+  evaluation scores. Only backups stay in `./output`. Nothing is copied over from `output/app.db`: add the
+  accounts again with `adduser`. The venv app on SQLite and the Docker app on Postgres are separate, so run
+  scripts where the app you look at runs, for example
+  `docker compose exec app python scripts/run_eval.py --run NAME` for a run to show in the Docker app.
 - **Claude drafts in Docker** need your Claude plan in the container: run `claude setup-token` on your own
   machine, put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`, then `docker compose up -d app`.
   It is a plan token, not an API key; the app still removes any `ANTHROPIC_API_KEY`. Without it every
@@ -203,13 +219,13 @@ conservative_care is met)`.
   It must copy, word for word, the sentence each criterion comes from; the server checks every quote
   against the pasted text and flags the ones it cannot find. Nothing is saved until a person edits the
   draft and saves it, and nothing is used until an admin approves it.
-- Versions live in `output/policies/<cpt>/v<n>.json`. The files in `criteria/` are copied in once as
+- Versions live in the `policy_versions` table. The files in `criteria/` are copied in once as
   version 1; later changes are made in the app.
 
 ## Test cases, evaluation and PDF (Phase 3)
 - **Mark a test case:** on a packet's page, enter the correct answer and the records that prove it for
   every criterion. Each citation is checked against the chart, and the patient's chart is locked while
-  the test case exists. Saved in `output/test_cases.json`.
+  the test case exists. Saved in the `test_cases` table.
 - **Run the evaluation:** the Evaluation page runs Claude on all test cases, only the app's, or only
   the 69 from the file, shows progress, can stop a run, and lists every run's score and wrong answers.
   `scripts/run_eval.py` runs the same thing from the terminal. Drafts made from a packet's own page are
@@ -218,7 +234,8 @@ conservative_care is met)`.
   version, every answer with its evidence, the decision and the audit trail). Use the browser's Print
   and pick "Save as PDF".
 - **Local model (experiment):** `scripts/run_eval.py --model ollama:qwen2.5:7b` runs the evaluation on a model
-  served by Ollama on this machine, with the same prompt, tools and checks. It scored 30% of answers and 22% of
+  served by Ollama on this machine, with the same prompt, tools and checks. In Docker, start it with
+  `docker compose --profile local-model up -d ollama` and run the script with `docker compose exec app`. It scored 30% of answers and 22% of
   decisions against Claude's 100%, so the app keeps using Claude ([results](docs/eval_results.md)).
 
 ## Safety (Phase 4)
@@ -227,8 +244,8 @@ conservative_care is met)`.
   code. Signing in then needs the password and the current code, and each code works once. Admins can
   require it for a user, who must then set it up before doing anything else, and can reset it when
   someone loses their phone. Wrong codes count towards the 5-failures lock. No QR code: type the key.
-- **Backups:** the app backs everything up once a day while it runs: every FHIR record, `app.db`, the
-  policies, the test cases, and Claude's drafts and evaluation runs, in one zip in `output/backups/`
+- **Backups:** the app backs everything up once a day while it runs: every FHIR record and the app's
+  database (accounts, audit log, policies, test cases, Claude's drafts and evaluation runs), in one zip in `output/backups/`
   (or the folder in `PA_BACKUP_DIR`). The newest 14 are kept. Admins see them, and can make one, on the
   Backups page; a failed backup shows there too. Copy them to another disk now and then.
 
@@ -295,5 +312,5 @@ conservative_care is met)`.
 - `.github/workflows/` the tests GitHub runs on each push
 - `Dockerfile`, `docker-compose.yml`, `.env.example` the Docker setup
 - `requirements-dev.txt`, `ruff.toml`, `mypy.ini` the checks GitHub runs
-- `output/` made when you run things: test patients, runs, `policies/`, `test_cases.json`, `app.db`,
-  `backups/`
+- `output/` made when you run things: test patients, `app.db`, `backups/`, and older `runs/`, `policies/` and
+  `test_cases.json` that are now in the database

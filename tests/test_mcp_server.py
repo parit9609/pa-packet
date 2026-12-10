@@ -12,6 +12,8 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 READY = importlib.util.find_spec("mcp")
 
 P1, P2 = {"reference": "Patient/p1"}, {"reference": "Patient/p2"}
@@ -72,8 +74,8 @@ class McpToolTests(unittest.TestCase):
     def setUp(self):
         from pa_packet import mcp_server
         self.m, self.fhir, self.real_get = mcp_server, FakeFhir(chart()), mcp_server._get
-        for p in (mock.patch.object(mcp_server, "_get", self.fhir),
-                  mock.patch.object(mcp_server.policies, "DIR", Path(tempfile.mkdtemp()) / "policies")):
+        testdb.use(self, Path(tempfile.mkdtemp()) / "app.db")
+        for p in (mock.patch.object(mcp_server, "_get", self.fhir),):
             p.start()
             self.addCleanup(p.stop)
 

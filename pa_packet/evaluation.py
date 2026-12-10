@@ -1,20 +1,19 @@
 """Test cases and evaluation runs, shared by the app and scripts/run_eval.py.
 
-A test case is a packet with hand-labeled answers: those in eval/cases.json, plus any marked in the app
-(output/test_cases.json). Each case carries the approval rule its labels were made under.
+A test case is a packet with hand-labeled answers: those in eval/cases.json, plus any marked in the app (the
+test_cases table). Each case carries the approval rule its labels were made under. A run's answers are in the drafts
+table under its name, and its score in eval_runs.
 """
 import json
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pa_packet import agent
+from pa_packet import agent, db
 from pa_packet.packet import score_run
 
 ROOT = Path(__file__).resolve().parent.parent
 FILE = ROOT / "eval" / "cases.json"
-APP = ROOT / "output" / "test_cases.json"
 
 
 def file_cases():
@@ -27,14 +26,39 @@ def file_cases():
 
 
 def app_cases():
-    return json.loads(APP.read_text(encoding="utf-8"))["cases"] if APP.exists() else []
+    """The test cases marked in the app, the most recently labeled last."""
+    return [json.loads(r["data"]) for r in db.query("SELECT data FROM test_cases ORDER BY saved_at, id")]
 
 
-def save_app_cases(cases):
-    APP.parent.mkdir(parents=True, exist_ok=True)
-    tmp = APP.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"cases": cases}, indent=1), encoding="utf-8")
-    os.replace(tmp, APP)
+def save_app_case(case, saved_at=None, replace=True):
+    """Add a test case or change its labels; replace=False keeps one already there. True when the row was written."""
+    then = ("DO UPDATE SET request = excluded.request, patient = excluded.patient, summary = excluded.summary, "
+            "labeled_by = excluded.labeled_by, saved_at = excluded.saved_at, data = excluded.data"
+            if replace else "DO NOTHING")
+    return bool(db.query(
+        "INSERT INTO test_cases (id, request, patient, summary, labeled_by, saved_at, data) VALUES (?, ?, ?, ?, ?, ?, ?) "
+        f"ON CONFLICT (id) {then} RETURNING id",
+        (case["id"], case["request"], case.get("patient"), case.get("summary"), case.get("labeled_by"),
+         saved_at or db.stamp(), json.dumps(case))))
+
+
+def remove_app_case(case_id):
+    """True when there was such a test case."""
+    return bool(db.query("DELETE FROM test_cases WHERE id = ? RETURNING id", (case_id,)))
+
+
+def save_score(name, score, saved_at=None, replace=True):
+    then = ("DO UPDATE SET model = excluded.model, saved_at = excluded.saved_at, score = excluded.score"
+            if replace else "DO NOTHING")
+    return bool(db.query(f"INSERT INTO eval_runs (name, model, saved_at, score) VALUES (?, ?, ?, ?) "
+                         f"ON CONFLICT (name) {then} RETURNING name",
+                         (name, score.get("model"), saved_at or db.now(), json.dumps(score))))
+
+
+def runs():
+    """Every run's score, newest first, with when it was saved."""
+    return [json.loads(r["score"]) | {"saved": r["saved_at"]}
+            for r in db.query("SELECT score, saved_at FROM eval_runs ORDER BY saved_at DESC, name")]
 
 
 def all_cases():
@@ -46,14 +70,13 @@ def packet_of(case):
 
 
 def run(name, cases, model=agent.DEFAULT_MODEL, workers=2, stop=None, progress=None, score_only=False):
-    """Claude answers every case not yet saved in output/runs/<name>/, so a stopped run resumes where it stopped,
+    """Claude answers every case not yet saved under the run's name, so a stopped run resumes where it stopped,
     then the run is scored and the score saved. A Claude failure (usage limit, timeout) or stop ends it early; the
     case that failed and the cases not reached count as wrong until running the same name again answers them."""
-    run_dir, stop = agent.RUNS / name, stop or threading.Event()
+    stop = stop or threading.Event()
 
     def saved(case):
-        path = run_dir / f"{packet_of(case)}.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+        return agent.saved(name, packet_of(case))
 
     def one(case):
         if stop.is_set():
@@ -71,6 +94,5 @@ def run(name, cases, model=agent.DEFAULT_MODEL, workers=2, stop=None, progress=N
     results = {c["id"]: r for c in cases if (r := saved(c))}
     score = {"run": name, "model": ", ".join(sorted({r["model"] for r in results.values() if r.get("model")})),
              "cases": [c["id"] for c in cases]} | score_run(cases, results)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "score.json").write_text(json.dumps(score, indent=1), encoding="utf-8")
+    save_score(name, score)
     return score

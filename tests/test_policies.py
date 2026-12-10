@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 from pa_packet import policies
 from pa_packet.policies import PolicyConflict, PolicyError
 
@@ -18,9 +20,7 @@ KNEE = json.loads((ROOT / "criteria/knee_mri_sample.json").read_text(encoding="u
 
 class PolicyTests(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(policies, "DIR", Path(tempfile.mkdtemp()) / "policies")
-        p.start()
-        self.addCleanup(p.stop)
+        testdb.use(self, Path(tempfile.mkdtemp()) / "app.db")
 
     def test_shipped_policies_are_version_1(self):
         for name in ("lumbar_mri_sample", "knee_mri_sample"):
@@ -29,7 +29,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(policies.active(raw["cpt"]), raw | {"version": 1})
         self.assertEqual(sorted(policies.services()), ["72148", "73721"])
         self.assertIsNone(policies.active("70551"))
-        self.assertIsNone(policies.active("../../x"))  # the code from a record never leaves the policy folder
+        self.assertIsNone(policies.active("../../x"))  # not a procedure code
         self.assertIsNone(policies.active(None))
 
     def test_bad_policies_are_refused(self):
@@ -85,16 +85,16 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(policies.active("73221")["service"], shoulder["service"])
 
     def test_no_one_sees_a_missing_policy_while_the_shipped_ones_are_copied_in(self):
-        write, start, found = policies._write, threading.Barrier(6), []
+        insert, start, found = policies._insert, threading.Barrier(6), []
 
-        def slow_write(*args, **kw):  # wide open: the first reader is still copying when the others arrive
+        def slow_insert(*args, **kw):  # wide open: the first reader is still copying when the others arrive
             time.sleep(0.05)
-            return write(*args, **kw)
+            return insert(*args, **kw)
 
         def read():
             start.wait()
             found.append(policies.active("72148"))
-        with mock.patch.object(policies, "_write", slow_write):
+        with mock.patch.object(policies, "_insert", slow_insert):
             threads = [threading.Thread(target=read) for _ in range(6)]
             for t in threads:
                 t.start()

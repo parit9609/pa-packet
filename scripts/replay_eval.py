@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pa_packet import agent, evaluation, policies  # noqa: E402
+from pa_packet import agent, db, evaluation  # noqa: E402
 
 cases = evaluation.file_cases()
 labels = {c["request"]: c["expected"] for c in cases}
@@ -30,8 +30,8 @@ def replay(request_id, model, first_criterion):
 
 with tempfile.TemporaryDirectory() as tmp, \
         mock.patch.object(agent, "ask_claude", replay), \
-        mock.patch.object(agent, "RUNS", Path(tmp) / "runs"), \
-        mock.patch.object(policies, "DIR", Path(tmp) / "policies"):  # the shipped policies the labels were made under
+        mock.patch.object(db, "DATABASE_URL", None), \
+        mock.patch.object(db, "DB", Path(tmp) / "replay.db"):  # a database of its own: the shipped policies, no drafts
     score = evaluation.run("replay", cases, model="replay", workers=4)
 
 a, d = score["answers"], score["decisions"]

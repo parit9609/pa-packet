@@ -20,7 +20,7 @@ from pa_packet import evaluation  # noqa: E402
 from pa_packet.agent import DEFAULT_MODEL  # noqa: E402
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--run", required=True, help="name of the run folder in output/runs")
+ap.add_argument("--run", required=True, help="name of the run: its answers and score are saved under it")
 ap.add_argument("--cases", help="comma-separated case ids, or file for those in eval/cases.json; default all")
 ap.add_argument("--model", default=DEFAULT_MODEL)
 ap.add_argument("--workers", type=int, default=2)

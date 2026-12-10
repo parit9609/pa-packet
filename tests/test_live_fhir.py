@@ -35,11 +35,7 @@ class LiveChartTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from pa_packet import web
         self.web, tmp = web, Path(tempfile.mkdtemp())
-        for p in (mock.patch.object(web.agent, "RUNS", tmp / "runs"),
-                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json")):
-            p.start()
-            self.addCleanup(p.stop)
-        testdb.use(self, web, tmp / "app.db")
+        testdb.use(self, tmp / "app.db")
         web.query("INSERT INTO users (username, salt, hash, role) VALUES ('sam', ?, ?, 'staff')",
                   (b"s" * 16, web.password_hash("correct horse 1", b"s" * 16)))
         self.client = TestClient(web.app)

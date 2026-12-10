@@ -2,24 +2,25 @@
 approves it, then fixed. Claude is only served the newest approved version, and each draft packet records the
 version it was judged under. The shipped policies in criteria/ become version 1. Standard library only.
 
-    output/policies/<cpt>/v<n>.json   {"version", "status", "authors", "created_at", "approved_by", ..., "policy"}
+Kept in the policy_versions table (db.py), one row a version; a version reads as
+    {"version", "status", "authors", "created_at", "approved_by", ..., "policy"}
 """
 import json
-import os
 import re
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pa_packet import db
 from pa_packet.packet import RuleError, parse_rule, rule_ids
 
 ROOT = Path(__file__).resolve().parent.parent
 SHIPPED = ROOT / "criteria"
-DIR = ROOT / "output" / "policies"
-CPT = re.compile(r"[0-9]{4}[0-9A-Z]")  # also keeps every path under DIR
+CPT = re.compile(r"[0-9]{4}[0-9A-Z]")
 CRITERION_ID = re.compile(r"[a-z][a-z0-9_]{1,39}")
 LISTS = ("red_flags", "findings")  # red_flags: the lumbar policy's name, kept so the tested policy text is unchanged
 LOCK = threading.Lock()
+OPTIONAL = ("edited_at", "approved_by", "approved_at", "discarded_by", "discarded_at")
 
 
 class PolicyError(ValueError):
@@ -103,39 +104,40 @@ def validate(p):
     return out
 
 
-def _write(path, data, new=False):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if new:  # never overwrite a version another process just made
-        with open(path, "x", encoding="utf-8") as f:
-            json.dump(data, f, indent=1)
-        return
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+def _version(row):
+    v = {"version": row["version"], "status": row["status"], "authors": json.loads(row["authors"]),
+         "created_at": row["created_at"]}
+    return v | {k: row[k] for k in OPTIONAL if row[k] is not None} | {"policy": json.loads(row["policy"])}
 
 
-_SEEDED: set[Path] = set()
+def _insert(cpt, v):
+    """Save version v of a service's policy; False when someone already saved that version number."""
+    return bool(db.query(
+        "INSERT INTO policy_versions (cpt, version, status, authors, created_at, edited_at, approved_by, approved_at, "
+        "discarded_by, discarded_at, policy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (cpt, version) DO NOTHING RETURNING version",
+        (cpt, v["version"], v["status"], json.dumps(v["authors"]), v["created_at"], *(v.get(k) for k in OPTIONAL),
+         json.dumps(v["policy"]))))
+
+
+_SEEDED: set[str] = set()  # the databases the shipped files were copied into by this process
 _SEED_LOCK = threading.Lock()  # not LOCK: save_draft holds that while it reads versions
 
 
 def _seed():
     # shortcut: a shipped file is read once; a later change to it must be entered in the app as a new version
-    if DIR in _SEEDED:
+    key = db.DATABASE_URL or str(db.DB)
+    if key in _SEEDED:
         return
-    with _SEED_LOCK:  # others wait until the files are written, so no one finds a service with no policy
-        if DIR in _SEEDED:
+    with _SEED_LOCK:  # others wait until the rows are in, so no one finds a service with no policy
+        if key in _SEEDED:
             return
-        for f in sorted(SHIPPED.glob("*.json")):
+        for f in sorted(SHIPPED.glob("*.json")):  # version 1 of a service that has none; versions are never deleted
             policy = validate(json.loads(f.read_text(encoding="utf-8")))
-            if not (DIR / policy["cpt"]).exists():
-                try:
-                    _write(DIR / policy["cpt"] / "v1.json", {
-                        "version": 1, "status": "approved", "authors": [f"criteria/{f.name}"], "created_at": _now(),
-                        "approved_by": f"shipped file criteria/{f.name}", "approved_at": _now(), "policy": policy},
-                        new=True)
-                except FileExistsError:
-                    pass
-        _SEEDED.add(DIR)
+            _insert(policy["cpt"], {"version": 1, "status": "approved", "authors": [f"criteria/{f.name}"],
+                                    "created_at": _now(), "approved_by": f"shipped file criteria/{f.name}",
+                                    "approved_at": _now(), "policy": policy})
+        _SEEDED.add(key)
 
 
 def versions(cpt):
@@ -143,14 +145,16 @@ def versions(cpt):
     _seed()
     if not CPT.fullmatch(cpt or ""):
         return []
-    found = [json.loads(f.read_text(encoding="utf-8")) for f in (DIR / cpt).glob("v*.json")]
-    return sorted(found, key=lambda v: v["version"])
+    return [_version(r) for r in db.query("SELECT * FROM policy_versions WHERE cpt = ? ORDER BY version", (cpt,))]
 
 
 def services():
     """{cpt: versions} for every service that has a policy, approved or not."""
     _seed()
-    return {d.name: versions(d.name) for d in sorted(DIR.iterdir()) if d.is_dir()} if DIR.exists() else {}
+    found: dict[str, list] = {}
+    for r in db.query("SELECT * FROM policy_versions ORDER BY cpt, version"):
+        found.setdefault(r["cpt"], []).append(_version(r))
+    return found
 
 
 def get(cpt, version):
@@ -174,13 +178,18 @@ def save_draft(policy, username, base_version):
             if base_version != draft["version"]:
                 raise PolicyConflict(f"Version {draft['version']} of this policy is already a draft. Edit that one.")
             draft |= {"policy": policy, "authors": sorted(set(draft["authors"]) | {username}), "edited_at": _now()}
-            _write(DIR / policy["cpt"] / f"v{draft['version']}.json", draft)
+            if not db.query("UPDATE policy_versions SET policy = ?, authors = ?, edited_at = ? WHERE cpt = ? AND "
+                            "version = ? AND status = 'draft' RETURNING version",
+                            (json.dumps(policy), json.dumps(draft["authors"]), draft["edited_at"], policy["cpt"],
+                             draft["version"])):
+                raise PolicyConflict("Someone approved or discarded this draft first. Reload the page.")
             return draft
         if base_version != (vs[-1]["version"] if vs else None):
             raise PolicyConflict("A policy for this CPT code already exists or changed. Reload and edit the newest version."
                                  if vs else "There is no policy for this CPT code yet. Reload the page.")
         draft = {"version": len(vs) + 1, "status": "draft", "authors": [username], "created_at": _now(), "policy": policy}
-        _write(DIR / policy["cpt"] / f"v{draft['version']}.json", draft, new=True)
+        if not _insert(policy["cpt"], draft):
+            raise PolicyConflict("Someone else saved a new version first. Reload and edit the newest version.")
         return draft
 
 
@@ -193,9 +202,12 @@ def _close(cpt, version, **change):
             raise PolicyConflict(f"Version {version} is {v['status']}, not a draft.")
         if change.get("approved_by") in v["authors"]:  # checked under the lock, so no edit can slip in between
             raise PolicyError("You wrote or edited this draft, so another admin must approve it.")
-        v |= change
-        _write(DIR / cpt / f"v{version}.json", v)
-        return v
+        sets = ", ".join(f"{k} = ?" for k in change)  # the keys are fixed below, never from a request
+        if not db.query(f"UPDATE policy_versions SET {sets} WHERE cpt = ? AND version = ? AND status = 'draft' "
+                        "AND authors = ? RETURNING version",  # nor from another process: no new author since the check
+                        (*change.values(), cpt, version, json.dumps(v["authors"]))):
+            raise PolicyConflict("Someone changed this draft first. Reload the page.")
+        return v | change
 
 
 def approve(cpt, version, username):

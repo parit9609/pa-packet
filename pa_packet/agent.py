@@ -11,6 +11,7 @@ re-check. Claude stays the reference; the app always uses Claude.
 """
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -21,11 +22,10 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pa_packet import mcp_server
+from pa_packet import db, mcp_server
 from pa_packet.packet import decide, parse_reply
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNS = ROOT / "output" / "runs"
 DEFAULT_MODEL = "sonnet"  # uses less of the plan's usage limit than opus; --model opus to compare
 OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 LOCAL_TURNS, LOCAL_MINUTES = 30, 20  # Claude needs about 12 turns and under a minute for one packet
@@ -201,16 +201,34 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
     return result
 
 
+def save(run, packet, text, saved_at=None, draft_id=None, replace=True):
+    """Keep one agent result (its JSON text) as run's answer for a packet, in the drafts table. replace=False keeps
+    an answer already there. True when the row was written."""
+    r = json.loads(text)
+    then = ("DO UPDATE SET id = excluded.id, model = excluded.model, decision = excluded.decision, "
+            "error_kind = excluded.error_kind, saved_at = excluded.saved_at, result = excluded.result"
+            if replace else "DO NOTHING")
+    return bool(db.query(
+        "INSERT INTO drafts (run, packet, id, model, decision, error_kind, saved_at, result) "
+        f"VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run, packet) {then} RETURNING packet",
+        (run, packet, draft_id or hashlib.sha256(text.encode()).hexdigest()[:12], r.get("model"), r.get("decision"),
+         r.get("error_kind"), saved_at or db.stamp(), text)))
+
+
+def saved(run, packet):
+    """The result saved as run's answer for a packet, or None."""
+    rows = db.query("SELECT result FROM drafts WHERE run = ? AND packet = ?", (run, packet))
+    return json.loads(rows[0]["result"]) if rows else None
+
+
 def run_case(request_id, run, model=DEFAULT_MODEL):
-    """fill_packet, saved to output/runs/<run>/<request id>.json; a failed Claude run is saved as an error."""
+    """fill_packet, saved as run's answer for the packet (save); a failed Claude run is saved as an error."""
     try:
         result = fill_packet(request_id, model)
     except (AgentError, mcp_server.ToolError) as err:
         result = {"request_id": request_id, "model": model, "error": str(err), "error_kind": "claude",
                   "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    path = RUNS / run / f"{request_id.split('/')[1]}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    save(run, request_id.split("/")[1], json.dumps(result))
     return result
 
 

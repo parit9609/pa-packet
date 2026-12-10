@@ -39,8 +39,9 @@ services:
       DATABASE_URL: postgresql://pa_packet:${POSTGRES_PASSWORD:-}@db:5432/pa_packet
       FHIR_BASE_URL: http://fhir:8080/fhir
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`: your Claude plan
+      OLLAMA_HOST: http://ollama:11434  # for scripts/run_eval.py --model ollama:... in here (profile local-model)
     volumes:
-      - ./output:/app/output  # backups, policies, test cases and Claude's runs, shared with the venv app
+      - ./output:/app/output  # backups; older policies, runs and test cases are copied into Postgres once
     depends_on:
       db:
         condition: service_healthy

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 READY = importlib.util.find_spec("mcp")
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = json.loads((ROOT / "criteria/lumbar_mri_sample.json").read_text(encoding="utf-8")) | {"version": 1}
@@ -37,8 +39,8 @@ class FakeClaude(unittest.TestCase):
     def setUp(self):
         from pa_packet import agent
         self.agent, self.calls, self.real_claude_exe = agent, [], agent.claude_exe
+        testdb.use(self, Path(tempfile.mkdtemp()) / "app.db")
         for p in (mock.patch.object(agent, "claude_exe", lambda: "claude"),
-                  mock.patch.object(agent, "RUNS", Path(tempfile.mkdtemp()) / "runs"),
                   mock.patch.object(agent.mcp_server, "get_policy", lambda request_id: POLICY),
                   mock.patch.object(agent.mcp_server, "check_answer", check_answer)):
             p.start()
@@ -130,7 +132,7 @@ class AgentTests(FakeClaude):
     def test_a_failed_run_is_saved_as_a_claude_error(self):
         with self.fake_claude(subprocess.TimeoutExpired("claude", 900)):
             r = self.agent.run_case("ServiceRequest/c01-mri", "t")
-        saved = json.loads((self.agent.RUNS / "t" / "c01-mri.json").read_text(encoding="utf-8"))
+        saved = self.agent.saved("t", "c01-mri")
         self.assertEqual((r["error_kind"], saved["error_kind"]), ("claude", "claude"))
         self.assertIn("did not finish", saved["error"])
 
@@ -169,8 +171,8 @@ class EvaluationTests(FakeClaude):
         self.assertEqual((score["failed"], score["not_run"]), (["c02"], ["c03"]))
         self.assertEqual((score["answers"]["correct"], score["answers"]["total"]), (4, 12))
         self.assertEqual((score["decisions"]["correct"], score["decisions"]["total"]), (1, 3))
-        saved = json.loads((self.agent.RUNS / "t" / "score.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["answers"]["accuracy"], 0.333)
+        saved = self.evaluation.runs()
+        self.assertEqual([(s["run"], s["answers"]["accuracy"]) for s in saved], [("t", 0.333)])
 
         self.calls.clear()
         score = self.run_eval(right, right)  # the same run again: only c02 and c03 are asked
@@ -194,9 +196,8 @@ class LocalModelTests(unittest.TestCase):
 
         from pa_packet import agent
         self.agent, self.sent = agent, []
-        for p in (mock.patch.object(agent.mcp_server, "_get", FakeFhir(chart())),
-                  mock.patch.object(agent.mcp_server.policies, "DIR", Path(tempfile.mkdtemp()) / "policies"),
-                  mock.patch.object(agent, "RUNS", Path(tempfile.mkdtemp()) / "runs")):
+        testdb.use(self, Path(tempfile.mkdtemp()) / "app.db")
+        for p in (mock.patch.object(agent.mcp_server, "_get", FakeFhir(chart())),):
             p.start()
             self.addCleanup(p.stop)
 

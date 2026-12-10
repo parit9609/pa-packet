@@ -11,24 +11,20 @@ import getpass
 import hashlib
 import hmac
 import json
-import os
 import re
 import secrets
-import sqlite3
 import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
-import psycopg
 import pyotp
-from psycopg.rows import dict_row
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -38,15 +34,14 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from pa_packet import agent, backup, evaluation, mcp_server, policies, records, sandbox
+from pa_packet import agent, backup, db, evaluation, mcp_server, policies, records, sandbox
+from pa_packet.db import init_db, log, now, query
 from pa_packet.fhir_tools import SEARCHABLE, day, entered_in_error, main_date, name, note_text, summarize
 from pa_packet.packet import decide
 from pa_packet.synthea import problems_with_base
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-DB = ROOT / "output" / "app.db"  # SQLite, when the app runs on its own (no DATABASE_URL)
-DATABASE_URL = os.environ.get("DATABASE_URL")  # postgresql://... in Docker (docker-compose.yml)
 SYNTHEA = ROOT / "output" / "synthea" / "out" / "fhir"
 MANIFEST = ROOT / "output" / "cases" / "manifest.json"
 COOKIE = "pa_session"
@@ -65,81 +60,6 @@ CHART_ACTIONS = CHART_CHANGES + ("create_patient", "load_sample_patient", "impor
 # Test-case patients are locked: changing their charts would make the evaluation meaningless.
 FILE_TEST_PATIENTS = {m["patient"] for m in json.loads(MANIFEST.read_text())} if MANIFEST.exists() else set()
 LEGACY_POLICY = {"cpt": "72148", "version": 1}  # drafts from before policies had versions: all lumbar MRI, version 1
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
-    role TEXT NOT NULL DEFAULT 'viewer', must_change INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires REAL NOT NULL,
-    last_seen REAL NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, username TEXT,
-    action TEXT NOT NULL, case_id TEXT, detail TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
-    BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
-    BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
-"""
-PG_SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BYTEA NOT NULL, hash BYTEA NOT NULL,
-    role TEXT NOT NULL DEFAULT 'viewer', must_change INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
-    totp_secret TEXT, totp_pending TEXT, totp_last INTEGER NOT NULL DEFAULT 0, totp_required INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,
-    expires DOUBLE PRECISION NOT NULL, last_seen DOUBLE PRECISION NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS audit (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at TEXT NOT NULL, username TEXT,
-    action TEXT NOT NULL, case_id TEXT, detail TEXT NOT NULL);
-CREATE OR REPLACE FUNCTION audit_append_only() RETURNS trigger LANGUAGE plpgsql AS
-    $$ BEGIN RAISE EXCEPTION 'the audit log is append-only'; END $$;
-CREATE OR REPLACE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit
-    FOR EACH ROW EXECUTE FUNCTION audit_append_only();
-CREATE OR REPLACE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit
-    FOR EACH STATEMENT EXECUTE FUNCTION audit_append_only();
-"""
-
-
-# ---------- storage ----------
-
-def query(sql, params=()):
-    """Rows as dicts. The SQL is written for SQLite; for Postgres its ? placeholders and json_extract(col, '$.key')
-    become %s and (col::json ->> 'key') here."""
-    if DATABASE_URL:
-        sql = re.sub(r"json_extract\((\w+), '\$\.(\w+)'\)", r"(\1::json ->> '\2')", sql.replace("?", "%s"))
-        # shortcut: one connection per query (a few ms on the Docker network); add psycopg_pool if the app gets busy
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as con:
-            cur = con.execute(sql, params or None)  # None: a script of several statements is allowed
-            return cur.fetchall() if cur.description else []
-    with closing(sqlite3.connect(DB, timeout=10)) as con, con:
-        con.row_factory = sqlite3.Row
-        return [dict(r) for r in con.execute(sql, params)]
-
-
-def init_db():
-    if DATABASE_URL:  # a new Postgres database gets every column at once; the steps below are SQLite's history
-        query(PG_SCHEMA)
-        return
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(DB)) as con, con:
-        con.executescript(SCHEMA)
-        cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
-        if "role" not in cols:  # accounts from before roles stay viewers until an admin (or adduser) promotes them
-            con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'")
-            if con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-                print("Accounts from before roles are viewers now. Make an admin with: "
-                      "python -m pa_packet.web adduser NAME", file=sys.stderr)
-        for col, kind in (("must_change", "INTEGER NOT NULL DEFAULT 0"), ("disabled", "INTEGER NOT NULL DEFAULT 0"),
-                          ("totp_secret", "TEXT"), ("totp_pending", "TEXT"), ("totp_last", "INTEGER NOT NULL DEFAULT 0"),
-                          ("totp_required", "INTEGER NOT NULL DEFAULT 0")):
-            if col not in cols:  # two-step sign-in: the app's secret, one being set up, the last code used, required
-                con.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
-        if "last_seen" not in {r[1] for r in con.execute("PRAGMA table_info(sessions)")}:  # older sessions: sign in again
-            con.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL NOT NULL DEFAULT 0")
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def log(username, action, case_id=None, **detail):
-    query("INSERT INTO audit (at, username, action, case_id, detail) VALUES (?, ?, ?, ?, ?)",
-          (now(), username, action, case_id, json.dumps(detail)))
 
 
 def password_hash(password, salt):
@@ -284,16 +204,21 @@ def clean_synthea_files():
 
 # ---------- drafts, reviews and the Claude queue ----------
 
+def current_drafts(packet_id=None):
+    """{packet: the newest saved agent result}, for one packet or all, skipping runs where Claude itself failed. A
+    draft asked for from the packet page (run "app") wins over evaluation runs, so running the evaluation never
+    resets a review."""
+    found = {}
+    for r in query("SELECT packet, run, id, result FROM drafts WHERE (error_kind IS NULL OR error_kind <> 'claude')"
+                   + (" AND packet = ?" if packet_id else "")
+                   + " ORDER BY CASE WHEN run = 'app' THEN 0 ELSE 1 END, saved_at DESC", (packet_id,) if packet_id else ()):
+        if r["packet"] not in found:
+            found[r["packet"]] = json.loads(r["result"]) | {"id": r["id"], "run": r["run"]}
+    return found
+
+
 def current_draft(packet_id):
-    """The newest saved agent result for the packet, skipping runs where Claude itself failed. A draft asked for
-    from the packet page (run "app") wins over evaluation runs, so running the evaluation never resets a review."""
-    paths = agent.RUNS.glob(f"*/{packet_id}.json")
-    for path in sorted(paths, key=lambda p: (p.parent.name == "app", p.stat().st_mtime), reverse=True):
-        raw = path.read_bytes()
-        result = json.loads(raw)
-        if result.get("error_kind") != "claude":
-            return result | {"id": hashlib.sha256(raw).hexdigest()[:12], "run": path.parent.name}
-    return None
+    return current_drafts(packet_id).get(packet_id)
 
 
 def review_state(events, draft):
@@ -886,9 +811,10 @@ def list_packets(request):
         events.setdefault(e["case_id"], []).append(e)
     new, tests, locked = [], [], locked_patients()
     case_ids = {evaluation.packet_of(c) for c in evaluation.all_cases()}
+    drafts = current_drafts()
     for sr, p in all_requests():
         pid = sr["id"]
-        draft = current_draft(pid)
+        draft = drafts.get(pid)
         row = {"id": pid, "patient": patient_view(p, locked) if p else {"name": "?", "id": None},
                "service": name(sr.get("code")), "cpt": (sr.get("code", {}).get("coding") or [{}])[0].get("code"),
                "date": sr.get("authoredOn", "")[:10], "test_case": pid in case_ids,
@@ -1021,9 +947,6 @@ def run_agent(request, body):
 
 # ---------- test cases and evaluation runs ----------
 
-TEST_LOCK = threading.Lock()
-
-
 def label_test_case(request, body):
     """Mark a packet as a test case with the correct answer to every criterion, or change its labels. Each cited
     record must be one of the patient's own, and the patient's chart is locked while the case exists."""
@@ -1052,8 +975,7 @@ def label_test_case(request, body):
     case = {"id": pid, "request": f"ServiceRequest/{pid}", "patient": sr["subject"]["reference"], "summary": summary,
             "source": "app", "policy": {"cpt": policy["cpt"], "version": policy["version"]},
             "approve_if": policy["approve_if"], "expected": expected, "labeled_by": username, "labeled_at": now()}
-    with TEST_LOCK:
-        evaluation.save_app_cases([c for c in evaluation.app_cases() if c["id"] != pid] + [case])
+    evaluation.save_app_case(case)
     log(username, "label_test_case", pid, patient=case["patient"], summary=summary,
         labels={k: v["status"] for k, v in expected.items()})
     return {"ok": True}
@@ -1061,11 +983,8 @@ def label_test_case(request, body):
 
 def remove_test_case(request, body):
     pid = packet_id_or_none(request)
-    with TEST_LOCK:
-        cases = evaluation.app_cases()
-        if not any(c["id"] == pid for c in cases):
-            return error("This packet is not a test case made in the app.", 404)
-        evaluation.save_app_cases([c for c in cases if c["id"] != pid])
+    if not evaluation.remove_app_case(pid):
+        return error("This packet is not a test case made in the app.", 404)
     log(request.state.user["username"], "remove_test_case", pid)
     return {"ok": True}
 
@@ -1125,14 +1044,11 @@ def stop_eval(request, body):
 
 
 def eval_runs(request):
-    runs = sorted(agent.RUNS.glob("*/score.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     active = {cpt: policies.active(cpt) for cpt in policies.services()}
     cases = [c | {"service": (active.get(c["policy"]["cpt"]) or {}).get("service"),
                   "policy_changed": (active.get(c["policy"]["cpt"]) or {}).get("version") != c["policy"]["version"]}
              for c in evaluation.all_cases()]
-    return {"runs": [json.loads(p.read_text(encoding="utf-8")) | {"saved": datetime.fromtimestamp(
-        p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")} for p in runs],
-            "running": eval_status(), "cases": cases}
+    return {"runs": evaluation.runs(), "running": eval_status(), "cases": cases}
 
 
 # ---------- coverage policies ----------
@@ -1222,7 +1138,7 @@ def auto_backup(stop):
     while not stop.is_set():
         if (age := backup.age()) is None or age > backup.DAY:
             try:
-                b = backup.make(DATABASE_URL or DB, "automatic")
+                b = backup.make(db.DATABASE_URL or db.DB, "automatic")
                 log(None, "backup_made", file=b["file"], records=b["total_records"], by="automatic")
             except Exception as err:  # noqa: BLE001  a failed backup must not stop the app; admins see it logged
                 log(None, "backup_failed", error=str(err)[:300])
@@ -1237,7 +1153,7 @@ def list_backups(request):
 
 def make_backup(request, body):
     try:
-        b = backup.make(DATABASE_URL or DB, request.state.user["username"])
+        b = backup.make(db.DATABASE_URL or db.DB, request.state.user["username"])
     except backup.BackupError as err:
         return error(str(err), 409)
     log(request.state.user["username"], "backup_made", file=b["file"], records=b["total_records"])
@@ -1301,6 +1217,7 @@ async def server_error(request, exc):
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    backup.import_old_files()
     stop = threading.Event()
     threading.Thread(target=auto_backup, args=(stop,), daemon=True, name="auto-backup").start()
     yield

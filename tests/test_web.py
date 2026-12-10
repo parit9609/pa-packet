@@ -29,19 +29,15 @@ class WebTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from pa_packet import web
         self.web, tmp = web, Path(tempfile.mkdtemp())
-        (tmp / "runs" / "t").mkdir(parents=True)
-        (tmp / "runs" / "t" / "c01-mri.json").write_text(json.dumps(
-            {"answers": ANSWERS, "decision": "meets_criteria", "created": "2026-01-01T00:00:00+00:00"}))
-        for p in (mock.patch.object(web.agent, "RUNS", tmp / "runs"),
-                  mock.patch.object(web, "packet_patient", lambda pid: PATIENT),
-                  mock.patch.object(web.policies, "DIR", tmp / "policies"),
-                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json"),
+        for p in (mock.patch.object(web, "packet_patient", lambda pid: PATIENT),
                   mock.patch.object(web, "FILE_TEST_PATIENTS", {PATIENT}),  # as output/cases/manifest.json says
                   mock.patch.object(web, "LOGIN_LIMIT", web.RateLimit(20)),  # fresh counts: tests do not add up
                   mock.patch.object(web, "WRITE_LIMIT", web.RateLimit(120))):
             p.start()
             self.addCleanup(p.stop)
-        testdb.use(self, web, tmp / "app.db")
+        testdb.use(self, tmp / "app.db")
+        web.agent.save("t", "c01-mri", json.dumps(
+            {"answers": ANSWERS, "decision": "meets_criteria", "created": "2026-01-01T00:00:00+00:00"}))
         for user, role in (("alice", "admin"), ("rita", "reviewer"), ("sam", "staff"), ("val", "viewer")):
             web.query("INSERT INTO users (username, salt, hash, role) VALUES (?, ?, ?, ?)",
                       (user, b"s" * 16, web.password_hash(PASSWORD, b"s" * 16), role))
@@ -201,12 +197,12 @@ class WebTests(unittest.TestCase):
 
     @unittest.skipIf(testdb.PG, "SQLite's own history")
     def test_old_accounts_are_not_made_admins(self):
-        old = sqlite3.connect(self.web.DB.parent / "old.db")
+        old = sqlite3.connect(self.web.db.DB.parent / "old.db")
         old.execute("CREATE TABLE users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL)")
         old.execute("INSERT INTO users VALUES ('reviewer', x'00', x'00')")
         old.commit()
         old.close()
-        with mock.patch.object(self.web, "DB", self.web.DB.parent / "old.db"):
+        with mock.patch.object(self.web.db, "DB", self.web.db.DB.parent / "old.db"):
             self.web.init_db()
             self.assertEqual(self.web.query("SELECT role, must_change, disabled FROM users"),
                              [{"role": "viewer", "must_change": 0, "disabled": 0}])  # an admin must promote it
@@ -314,14 +310,14 @@ class WebTests(unittest.TestCase):
         self.assertEqual(len(self.client.get("/api/eval").json()["cases"]), n)
 
     def test_a_draft_from_the_packet_page_beats_a_newer_evaluation_draft(self):
-        runs = self.web.agent.RUNS
-        for run in ("app", "eval-1"):
-            (runs / run).mkdir()
-            (runs / run / "c01-mri.json").write_text(json.dumps({"answers": ANSWERS, "decision": "meets_criteria"}))
-            time.sleep(0.02)  # eval-1 is newer
-        self.assertEqual(self.web.current_draft("c01-mri")["run"], "app")
-        (runs / "app" / "c01-mri.json").unlink()
-        self.assertEqual(self.web.current_draft("c01-mri")["run"], "eval-1")
+        draft = json.dumps({"answers": ANSWERS, "decision": "meets_criteria"})
+        self.web.agent.save("eval-0", "c01-mri", json.dumps({"error": "usage limit", "error_kind": "claude"}),
+                            saved_at="2099-01-04T00:00:00.000000+00:00")  # newest, but Claude failed: never a draft
+        self.web.agent.save("eval-1", "c01-mri", draft, saved_at="2099-01-03T00:00:00.000000+00:00")
+        self.assertEqual(self.web.current_draft("c01-mri")["run"], "eval-1")  # the newest that Claude finished
+        self.web.agent.save("app", "c01-mri", draft, saved_at="2000-01-02T00:00:00.000000+00:00")
+        self.assertEqual(self.web.current_draft("c01-mri")["run"], "app")  # older, but asked for on the page
+        self.assertEqual(self.web.current_drafts()["c01-mri"]["run"], "app")
 
     def test_two_step_codes_match_the_standard(self):
         secret = base64.b32encode(b"12345678901234567890").decode()  # RFC 6238's test key
@@ -406,7 +402,7 @@ class WebTests(unittest.TestCase):
         self.assertNotIn("secret detail", r.text)  # the details go to the server's log, not the browser
 
     def test_backups_page(self):
-        tmp = self.web.DB.parent / "backups"
+        tmp = self.web.db.DB.parent / "backups"
         with mock.patch.object(self.web.backup, "DIR", tmp), \
                 mock.patch.object(self.web.backup, "record_counts", lambda: {"Patient": 1}), \
                 mock.patch.object(self.web.backup, "all_records", lambda t: [{"resourceType": "Patient", "id": "p-1"}]):
@@ -459,9 +455,9 @@ class WebTests(unittest.TestCase):
 
     def test_audit_log_is_append_only(self):
         self.login()
-        with self.assertRaises((sqlite3.DatabaseError, self.web.psycopg.Error)):
+        with self.assertRaises(testdb.errors()):
             self.web.query("UPDATE audit SET action = 'nothing'")
-        with self.assertRaises((sqlite3.DatabaseError, self.web.psycopg.Error)):
+        with self.assertRaises(testdb.errors()):
             self.web.query("DELETE FROM audit")
 
 

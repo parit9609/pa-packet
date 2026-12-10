@@ -170,12 +170,7 @@ def make(db, by, prune=True):
         try:
             # shortcut: records changed while the backup runs (seconds) may be caught half-way; back up when quiet
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-                counts = {}
-                for rtype in record_counts():
-                    found = all_records(rtype)
-                    z.writestr(f"fhir/{rtype}.ndjson", "\n".join(json.dumps(r, separators=(",", ":")) for r in found))
-                    counts[rtype] = len(found)
-                if _postgres(db):
+                if _postgres(db):  # first: a pg_dump older than the server fails here, before the long FHIR export
                     with tempfile.TemporaryDirectory() as tmp:  # pg_dump reads one consistent snapshot
                         _pg("pg_dump", db, "--format=custom", "--file", str(Path(tmp) / "app.pgdump"))
                         z.write(Path(tmp) / "app.pgdump", "app/app.pgdump")
@@ -185,6 +180,11 @@ def make(db, by, prune=True):
                         with closing(sqlite3.connect(db)) as src, closing(sqlite3.connect(copy)) as dst:
                             src.backup(dst)
                         z.write(copy, "app/app.db")
+                counts = {}
+                for rtype in record_counts():
+                    found = all_records(rtype)
+                    z.writestr(f"fhir/{rtype}.ndjson", "\n".join(json.dumps(r, separators=(",", ":")) for r in found))
+                    counts[rtype] = len(found)
                 z.writestr("backup.json", json.dumps({
                     "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "by": by,
                     "fhir": mcp_server.FHIR, "records": counts, "total_records": sum(counts.values())}))

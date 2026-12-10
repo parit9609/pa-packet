@@ -147,6 +147,14 @@ Docker (below). Seven tables:
 | `eval_runs` | each evaluation run's score |
 | `test_cases` | test cases marked in the app (the 69 in `eval/cases.json` stay in the repo) |
 
+Schema changes are Alembic migrations, one script each in `migrations/versions/`; `0001` adds the four tables
+listed above besides `users`, `sessions` and `audit`, which came before Alembic. The app still makes any missing table when it starts, so a new database
+works at once; run the migrations on each existing database after pulling a change:
+
+    .venv/Scripts/alembic upgrade head                 # the venv app's output/app.db (or DATABASE_URL if set)
+    docker compose exec app alembic upgrade head       # the Docker app's database: the db container or Neon
+    .venv/Scripts/alembic current                      # which revision a database is at
+
 A policy, a draft, a score and a test case's labels are kept whole as JSON text, so the same SQL runs on SQLite
 and Postgres. Patients and their records stay on the FHIR server. Until 2026-12-10 the policies, drafts, scores
 and test cases were files in `output/` (`policies/`, `runs/`, `test_cases.json`). The app copies them into its
@@ -181,6 +189,34 @@ static only; they are not the app.
 
       docker compose exec db createdb -U pa_packet pa_packet_test     # once
       docker compose run --rm -e PA_TEST_DATABASE_URL=postgresql://pa_packet:PASSWORD@db/pa_packet_test app python -m unittest discover -s tests
+
+### Use a hosted Postgres (Neon) in place of the db container
+Synthetic data only. The app and the FHIR server stay on your machine; only the app's database moves.
+
+1. Make a Neon account and a project on **Postgres 17**: the backups use `pg_dump` 17, which cannot read a
+   newer server. The app itself also works on Postgres 18, but then every backup fails (quickly, and the
+   Backups page says so). Check the free plan's limits when you sign up.
+2. In Neon's **Connect** dialog, turn **Connection pooling off** and copy the connection string. Its host has no
+   `-pooler`: the app keeps its own pool of connections, and `pg_dump` needs a direct one.
+3. Copy what you have now. Run this before changing `.env`; it reads the local database:
+
+       docker compose exec app sh -c 'pg_dump --no-owner --format=custom --dbname "$DATABASE_URL" --file output/move.pgdump'
+
+4. Add the string to `.env` (never committed), on one line:
+
+       DATABASE_URL=postgresql://USER:PASSWORD@HOST/neondb?sslmode=require&channel_binding=require
+
+5. Load the copy into Neon, then restart the app on it:
+
+       docker compose run --rm --no-deps app sh -c 'pg_restore --no-owner --clean --if-exists --single-transaction --exit-on-error --dbname "$DATABASE_URL" output/move.pgdump'
+       docker compose up -d app
+
+6. Open http://127.0.0.1:8000 and sign in as before. Delete `output/move.pgdump`.
+
+To start Neon empty instead, skip steps 3 and 5: the app makes its tables, and then you add an account with
+`adduser`. To go back to the db container with Neon's data, run step 3 while `.env` still points at Neon, delete
+the `DATABASE_URL` line, then run step 5. The db container keeps running while you use Neon, unused. The venv app uses Neon too when `DATABASE_URL` is set in its
+shell. Neon sleeps when idle, so the first page after a pause is slower.
 
 ### Back up to another disk and restore from it
 A backup made in Docker holds `app/app.pgdump` (from `pg_dump`) in place of `app.db`; a restore loads it

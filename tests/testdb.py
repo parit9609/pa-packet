@@ -26,7 +26,7 @@ def use(test, path):
         p.start()
         test.addCleanup(p.stop)
     if PG:
-        db.query("DROP TABLE IF EXISTS users, sessions, audit, " + ", ".join(db.APP_TABLES))
+        db.query("DROP TABLE IF EXISTS users, sessions, audit, alembic_version, " + ", ".join(db.APP_TABLES))
     db.init_db()
 
 

@@ -21,10 +21,11 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 DB = ROOT / "output" / "app.db"  # SQLite, when the app runs on its own (no DATABASE_URL)
-DATABASE_URL = os.environ.get("DATABASE_URL")  # postgresql://... in Docker (docker-compose.yml)
+DATABASE_URL = os.environ.get("DATABASE_URL")  # postgresql://... in Docker, or a hosted one such as Neon (README)
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS policy_versions (cpt TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL,
@@ -67,15 +68,35 @@ CREATE OR REPLACE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit
 """ + TABLES
 _READY: set[str] = set()
 _LOCK = threading.RLock()
+_POOLS: dict[str, Any] = {}
+
+
+def _pool():
+    """This process's open connections to DATABASE_URL, reused: a new one to a hosted database costs a TLS handshake.
+    One idle for a while is checked before use, since a hosted database such as Neon closes them when it sleeps."""
+    if DATABASE_URL not in _POOLS:
+        with _LOCK:
+            if DATABASE_URL not in _POOLS:
+                from psycopg.rows import dict_row  # only in the venv and the Docker image; SQLite needs nothing
+                from psycopg_pool import ConnectionPool
+                _POOLS[DATABASE_URL] = ConnectionPool(
+                    DATABASE_URL, min_size=1, max_size=10, timeout=15, open=True, check=_check_if_idle,
+                    kwargs={"row_factory": dict_row, "prepare_threshold": None})  # None: also through a PgBouncer pooler
+    return _POOLS[DATABASE_URL]
+
+
+def _check_if_idle(con):
+    # a check is a round trip (over 100 ms to a hosted database): skip it for a connection used in the last 30 s
+    from psycopg_pool import ConnectionPool
+    if time.monotonic() - getattr(con, "pa_used", 0) > 30:
+        ConnectionPool.check_connection(con)
+    con.pa_used = time.monotonic()
 
 
 def _run(sql, params=()):
     if DATABASE_URL:
-        import psycopg  # only in the venv and the Docker image; SQLite needs nothing installed
-        from psycopg.rows import dict_row
         sql = re.sub(r"json_extract\((\w+), '\$\.(\w+)'\)", r"(\1::json ->> '\2')", sql.replace("?", "%s"))
-        # shortcut: one connection per query (a few ms on the Docker network); add psycopg_pool if the app gets busy
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row) as con:
+        with _pool().connection() as con:  # commits when the block ends, rolls back on an error
             cur = con.execute(sql, params or None)  # None: a script of several statements is allowed
             return cur.fetchall() if cur.description else []
     with closing(sqlite3.connect(DB, timeout=10)) as con, con:

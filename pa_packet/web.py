@@ -180,13 +180,16 @@ def all_requests():
     error, with its patient."""
     found = fhir_search("ServiceRequest?" + urllib.parse.urlencode({"_include": "ServiceRequest:subject", "_count": 200}))
     patients = {f"Patient/{r['id']}": r for r in found if r["resourceType"] == "Patient"}
+    approved = active_services()  # as mcp_server.request_policy decides, with one query for every request
     return [(r, patients.get(r.get("subject", {}).get("reference"))) for r in found
-            if r["resourceType"] == "ServiceRequest" and mcp_server.request_policy(r) and not entered_in_error(r)]
+            if r["resourceType"] == "ServiceRequest" and not entered_in_error(r)
+            and any(c.get("code") in approved for c in (r.get("code") or {}).get("coding", []))]
 
 
 def active_services():
     """{cpt: service name} for every service with an approved policy: what a new request may order."""
-    return {cpt: p["service"] for cpt in policies.services() if (p := policies.active(cpt))}
+    return {cpt: approved[-1]["policy"]["service"] for cpt, vs in policies.services().items()
+            if (approved := [v for v in vs if v["status"] == "approved"])}
 
 
 def packet_patient(packet_id):

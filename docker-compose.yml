@@ -59,6 +59,7 @@ services:
       OLLAMA_NO_CLOUD: "1"  # local models only: nothing leaves this machine
       OLLAMA_FLASH_ATTENTION: "1"  # with an 8-bit cache, half the memory for the long context,
       OLLAMA_KV_CACHE_TYPE: q8_0   # so more of the model fits on a small GPU
+      LLAMA_ARG_CACHE_RAM: "0"  # no saved-prompt cache: it grew ~100 MB a case until RAM ran out and the runner died
     deploy:
       resources:
         reservations:

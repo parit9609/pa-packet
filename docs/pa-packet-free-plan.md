@@ -74,9 +74,9 @@ Do not pay for a host yet. Pick one of these free paths for the demo:
 
 ### P1 — free, for a credible demo
 - [ ] Postgres in Docker + tested backup/restore off-box (copy backups to a second disk / free object storage you already have).
-- [ ] Async drafting + job queue (DB-backed queue + worker, no paid service), with latency/token/cost logging.
+- [x] Async drafting + job queue (DB-backed queue + worker, no paid service), with latency/token/cost logging. Done 2026-12-15: `pa_packet/jobs.py`.
 - [ ] Tests for `agent.py` + `mcp_server.py` (mock the CLI), deterministic eval in CI, `ruff` + `mypy` + `pip-audit` in GitHub Actions.
-- [ ] DTR-shaped Questionnaire export + CRD-style "is PA needed?" check (design work, no paid dependency).
+- [x] DTR-shaped Questionnaire export + CRD-style "is PA needed?" check (design work, no paid dependency). Done 2026-12-15: `pa_packet/dtr.py`, `pa_packet/crd.py`; the CRD rules are demo rules, not a payer's list.
 - [ ] Demo video + write-up (Week 10). Cost: $0.
 
 ### What stays blocked at $0 — do not pretend otherwise

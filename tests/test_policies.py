@@ -3,9 +3,13 @@ versions are served. Standard library only; no FHIR server or Claude needed."""
 import copy
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import testdb
 
 from pa_packet import policies
 from pa_packet.policies import PolicyConflict, PolicyError
@@ -16,9 +20,7 @@ KNEE = json.loads((ROOT / "criteria/knee_mri_sample.json").read_text(encoding="u
 
 class PolicyTests(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(policies, "DIR", Path(tempfile.mkdtemp()) / "policies")
-        p.start()
-        self.addCleanup(p.stop)
+        testdb.use(self, Path(tempfile.mkdtemp()) / "app.db")
 
     def test_shipped_policies_are_version_1(self):
         for name in ("lumbar_mri_sample", "knee_mri_sample"):
@@ -27,7 +29,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(policies.active(raw["cpt"]), raw | {"version": 1})
         self.assertEqual(sorted(policies.services()), ["72148", "73721"])
         self.assertIsNone(policies.active("70551"))
-        self.assertIsNone(policies.active("../../x"))  # the code from a record never leaves the policy folder
+        self.assertIsNone(policies.active("../../x"))  # not a procedure code
         self.assertIsNone(policies.active(None))
 
     def test_bad_policies_are_refused(self):
@@ -56,14 +58,23 @@ class PolicyTests(unittest.TestCase):
             policies.save_draft(new, "sam", 1)
         policies.save_draft(new, "alice", 2)  # editing the open draft
         self.assertEqual(policies.get("73721", 2)["authors"], ["alice", "rita"])
-        v = policies.approve("73721", 2, "alice")
-        self.assertTrue(v["self_approved"])
+        policies.approve("73721", 2, "bob")
         self.assertEqual(policies.active("73721")["criteria"][0]["met"], new["criteria"][0]["met"])
         self.assertEqual(policies.get("73721", 1)["status"], "approved")  # old versions stay readable
         with self.assertRaises(PolicyConflict):
-            policies.approve("73721", 2, "alice")
+            policies.approve("73721", 2, "bob")
         self.assertEqual(policies.save_draft(new, "rita", 2)["version"], 3)
         policies.discard("73721", 3, "rita")
+        self.assertEqual(policies.active("73721")["version"], 2)
+
+    def test_the_author_cannot_approve_their_own_draft(self):
+        new = copy.deepcopy(KNEE)
+        new["criteria"][0]["met"] = "A knee X-ray 0 to 90 days before the request."
+        policies.save_draft(new, "alice", 1)  # user A drafts
+        with self.assertRaisesRegex(PolicyError, "another admin must approve it"):
+            policies.approve("73721", 2, "alice")  # user A cannot approve it
+        self.assertEqual((policies.get("73721", 2)["status"], policies.active("73721")["version"]), ("draft", 1))
+        self.assertEqual(policies.approve("73721", 2, "bob")["approved_by"], "bob")  # user B can
         self.assertEqual(policies.active("73721")["version"], 2)
 
     def test_new_service(self):
@@ -72,6 +83,24 @@ class PolicyTests(unittest.TestCase):
         self.assertIsNone(policies.active("73221"))
         policies.approve("73221", 1, "alice")
         self.assertEqual(policies.active("73221")["service"], shoulder["service"])
+
+    def test_no_one_sees_a_missing_policy_while_the_shipped_ones_are_copied_in(self):
+        insert, start, found = policies._insert, threading.Barrier(6), []
+
+        def slow_insert(*args, **kw):  # wide open: the first reader is still copying when the others arrive
+            time.sleep(0.05)
+            return insert(*args, **kw)
+
+        def read():
+            start.wait()
+            found.append(policies.active("72148"))
+        with mock.patch.object(policies, "_insert", slow_insert):
+            threads = [threading.Thread(target=read) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual([f and f["version"] for f in found], [1] * 6)
 
 
 if __name__ == "__main__":

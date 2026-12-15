@@ -1,6 +1,5 @@
-# Runs every test on each push and pull request, with a throwaway FHIR server for the live chart tests.
-# Not run here: Claude (scripts/run_eval.py needs a Claude plan) and the Synthea test patients
-# (scripts/check_mcp_server.py needs them built); run those on your own machine.
+# Runs on each push and pull request. Claude is never called: the agent's tests use a fake `claude -p`, and the
+# evaluation job replays the hand labels instead of asking Claude (scripts/run_eval.py needs a Claude plan).
 name: tests
 on: [push, pull_request]
 permissions:
@@ -11,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
-      fhir:
+      fhir:  # a throwaway FHIR server for the live chart tests
         image: hapiproject/hapi:v9.0.0-1
         ports:
           - 8080:8080
@@ -21,7 +20,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Types (mypy)
+        run: mypy
+      - name: Known vulnerabilities in the pinned packages (pip-audit)
+        run: pip-audit -r requirements.txt
       - name: Check the JavaScript parses
         run: node --check web/static/app.js && node --check web/static/login.js
       - name: Wait for the FHIR server
@@ -33,3 +38,74 @@ jobs:
           echo "the FHIR server did not start" && exit 1
       - name: Tests
         run: python -m unittest discover -s tests -v
+
+  postgres:
+    # The same tests in the Docker image, on Postgres, as `docker compose up` runs the app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start Postgres
+        run: |
+          echo "POSTGRES_PASSWORD=ci$(openssl rand -hex 12)" > .env
+          mkdir -m 777 output
+          docker compose up -d --wait db
+          docker compose exec -T db createdb -U pa_packet pa_packet_test
+      - name: Tests on Postgres
+        run: |
+          . ./.env
+          docker compose run --build --rm -T --no-deps \
+            -e PA_TEST_DATABASE_URL="postgresql://pa_packet:$POSTGRES_PASSWORD@db/pa_packet_test" \
+            app python -m unittest discover -s tests -v
+
+  eval:
+    # Deterministic evaluation, no Claude: build the 69 test patients, load them into a throwaway FHIR server,
+    # check every MCP tool against them, then replay the hand labels through the citation check and the scoring.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      fhir:
+        image: hapiproject/hapi:v9.0.0-1
+        ports:
+          - 8080:8080
+        env:  # as in docker-compose.yml
+          HAPI_FHIR_CLIENT_ID_STRATEGY: ANY
+          HAPI_FHIR_SERVER_ID_STRATEGY: UUID
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Synthea patients (cached; the same seeds always make the same patients)
+        id: synthea
+        uses: actions/cache@v4
+        with:
+          path: output/synthea/out/fhir
+          key: synthea-v4.0.0-s20261201-p250-a25-65
+      - if: steps.synthea.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Generate the Synthea patients (as in the README)
+        if: steps.synthea.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p output/synthea && cd output/synthea
+          curl -fsSL -o synthea-with-dependencies.jar https://github.com/synthetichealth/synthea/releases/download/v4.0.0/synthea-with-dependencies.jar
+          java -jar synthea-with-dependencies.jar -s 20261201 -cs 20261201 -p 250 -a 25-65 -r 20261201 -e 20261201 --exporter.years_of_history=5 --exporter.baseDirectory=out Massachusetts > synthea.log
+          tail -3 synthea.log
+      - name: Wait for the FHIR server
+        run: |
+          for i in $(seq 60); do
+            curl -sf -m 5 http://127.0.0.1:8080/fhir/metadata > /dev/null && exit 0
+            sleep 5
+          done
+          echo "the FHIR server did not start" && exit 1
+      - name: Build and load the 69 test patients
+        run: python scripts/build_cases.py --load http://127.0.0.1:8080/fhir
+      - name: Check every MCP tool against every case
+        run: python scripts/check_mcp_server.py
+      - name: Replay the hand labels through the pipeline (must be 100%; not a score for Claude)
+        run: python scripts/replay_eval.py

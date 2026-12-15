@@ -1,7 +1,8 @@
 """The chart pages against the real FHIR server: create a patient, records and a request in the app, then check
-what Claude's tools see. Skipped when the FHIR server is not running (docker compose up -d). Everything it
+what Claude's tools see. Skipped when the FHIR server is not running (docker compose up -d fhir). Everything it
 creates is deleted again at the end."""
 import base64
+import os
 import copy
 import importlib.util
 import json
@@ -11,8 +12,10 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+import testdb
+
 ROOT = Path(__file__).resolve().parent.parent
-FHIR = "http://127.0.0.1:8080/fhir"
+FHIR = os.environ.get("FHIR_BASE_URL", "http://127.0.0.1:8080/fhir").rstrip("/")  # as the app
 
 
 def fhir_up():
@@ -32,11 +35,7 @@ class LiveChartTests(unittest.TestCase):
         from starlette.testclient import TestClient
         from pa_packet import web
         self.web, tmp = web, Path(tempfile.mkdtemp())
-        for p in (mock.patch.object(web, "DB", tmp / "app.db"), mock.patch.object(web.agent, "RUNS", tmp / "runs"),
-                  mock.patch.object(web.evaluation, "APP", tmp / "test_cases.json")):
-            p.start()
-            self.addCleanup(p.stop)
-        web.init_db()
+        testdb.use(self, tmp / "app.db")
         web.query("INSERT INTO users (username, salt, hash, role) VALUES ('sam', ?, ?, 'staff')",
                   (b"s" * 16, web.password_hash("correct horse 1", b"s" * 16)))
         self.client = TestClient(web.app)
@@ -84,6 +83,21 @@ class LiveChartTests(unittest.TestCase):
 
         packets = {p["id"]: p for p in self.client.get("/api/packets").json()["packets"]}
         self.assertEqual(packets[req.split("/")[1]]["status"], "no_draft")
+
+        # the coverage check reads the insurer off the newest claim on or before the request date
+        packet = lambda: self.client.get(f"/api/packets/{req.split('/')[1]}").json()  # noqa: E731
+        self.assertEqual((packet()["coverage"]["pa_needed"], packet()["coverage"]["payer"]), ("unknown", None))
+        for i, (created, payer) in enumerate((("2025-03-01", "NO_INSURANCE"), ("2026-06-01", "Aetna"),
+                                              ("2026-12-20", "Cigna Health"))):  # the last is after the request
+            eob = {"resourceType": "ExplanationOfBenefit", "id": f"{pid}-eob{i}", "status": "active", "use": "claim",
+                   "type": {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/claim-type", "code": "professional"}]},
+                   "patient": {"reference": f"Patient/{pid}"}, "created": f"{created}T10:00:00Z",
+                   "insurer": {"display": payer}, "provider": {"display": "Test clinic"}, "outcome": "complete",
+                   "insurance": [{"focal": True, "coverage": {"display": payer}}]}
+            self.web.fhir_put(eob)
+            self.created.append(f"ExplanationOfBenefit/{eob['id']}")
+        coverage = packet()["coverage"]
+        self.assertEqual((coverage["pa_needed"], coverage["payer"], coverage["claim_date"]), ("yes", "Aetna", "2026-06-01"))
         self.assertEqual(packets[knee.split("/")[1]]["cpt"], "73721")
         found = mcp_server.search_records(req, "Procedure")["records"]
         self.assertEqual([r["id"] for r in found], [pt])

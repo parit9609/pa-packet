@@ -1,20 +1,28 @@
-"""Backups of everything the app keeps, one zip file each: every record on the FHIR server, the accounts and audit
-log (app.db), the coverage policies, the test cases, and Claude's drafts and evaluation runs. The app makes one a
-day by itself while it runs, and an admin can make one on the Backups page. The newest 14 are kept.
+"""Backups of everything the app keeps, one zip file each: every record on the FHIR server, and the app's database
+(app.db): accounts, audit log, coverage policies, test cases, and Claude's drafts and evaluation runs. The app makes
+one a day by itself while it runs, and an admin can make one on the Backups page. The newest 14 are kept.
 
     .venv/Scripts/python -m pa_packet.backup                  # back up now
     .venv/Scripts/python -m pa_packet.backup list
     .venv/Scripts/python -m pa_packet.backup restore output/backups/backup-20261208-120000.zip
+
+In Docker (docker-compose.yml) the database is Postgres: a backup holds a pg_dump of it (app/app.pgdump) in place of
+app.db, and a restore loads it back with pg_restore.
+
+Until 2026-12-10 the policies, drafts, scores and test cases were files in output/ (policies/, runs/,
+test_cases.json). The app copies them into the database once, when it first starts on a database, and leaves the
+files as they are. A backup from before then holds those files, and a restore puts them into the database.
 
 Restore is for a lost or broken setup; stop the app first. It backs up what is there now, puts the app's files
 back as they were, and writes every record back to the FHIR server under its own ID. Only the newest version of
 each record comes back, and records added after the backup stay. FHIR_BASE_URL picks the server, as for the app.
 """
 import argparse
+import hashlib
 import json
 import os
-import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pa_packet import agent, evaluation, mcp_server, policies
+from pa_packet.db import APP_TABLES, init_db, log, query, stamp
 
 ROOT = Path(__file__).resolve().parent.parent
 DIR = Path(os.environ.get("PA_BACKUP_DIR") or ROOT / "output" / "backups")
@@ -32,15 +41,77 @@ DAY = 24 * 3600
 # records that others point at go back first, so fewer batches have to wait for a later one
 FIRST = ("Organization", "Location", "Practitioner", "PractitionerRole", "Medication", "Patient", "Encounter")
 LOCK = threading.Lock()
+OLD = ROOT / "output"  # where the app kept OLD_FILES before they moved into the database
+OLD_FILES = ("policies", "runs", "test_cases.json")
 
 
 class BackupError(Exception):
     pass
 
 
-def _files():
-    """The app's own files besides app.db: {name in the zip: path}."""
-    return {"policies": policies.DIR, "runs": agent.RUNS, "test_cases.json": evaluation.APP}
+def _postgres(db):
+    """True when db is a postgresql:// URL (Docker), False for the SQLite file."""
+    return str(db).startswith(("postgresql://", "postgres://"))
+
+
+def _pg(tool, db, *args):
+    """Run pg_dump or pg_restore on the database at the URL db."""
+    try:
+        subprocess.run([tool, "--dbname", db, "--no-owner", *args], check=True, capture_output=True, text=True,
+                       timeout=600)
+    except FileNotFoundError:
+        raise BackupError(f"{tool} is not installed (it comes with the Docker image).") from None
+    except subprocess.CalledProcessError as err:
+        raise BackupError(f"{tool} failed: {err.stderr.strip()[-300:]}") from None
+
+
+def old_files(folder):
+    """The files the app kept before its database had their tables: {path under folder: (bytes, modified)}."""
+    found = {}
+    for name in OLD_FILES:
+        src = folder / name
+        paths = [src] if src.is_file() else sorted(p for p in src.rglob("*.json") if p.is_file()) if src.is_dir() else []
+        for f in paths:
+            found[f.relative_to(folder).as_posix()] = (f.read_bytes(), f.stat().st_mtime)
+    return found
+
+
+def import_old(files):
+    """Put old_files' policies, drafts, scores and test cases into the database, keeping any row already there.
+    Returns how many rows each table got."""
+    counts = dict.fromkeys(APP_TABLES, 0)
+    for name, (raw, modified) in sorted(files.items()):
+        parts = name.split("/")
+        try:
+            data = json.loads(raw)
+            if parts[0] == "policies" and len(parts) == 3 and parts[2].startswith("v"):
+                counts["policy_versions"] += policies._insert(parts[1], data)
+            elif parts[0] == "runs" and len(parts) == 3 and parts[2] == "score.json":
+                saved = datetime.fromtimestamp(modified, timezone.utc).isoformat(timespec="seconds")
+                counts["eval_runs"] += evaluation.save_score(parts[1], data, saved, replace=False)
+            elif parts[0] == "runs" and len(parts) == 3:  # the draft keeps the ID its reviews in the audit log name
+                counts["drafts"] += agent.save(parts[1], parts[2].removesuffix(".json"), raw.decode(), stamp(modified),
+                                               hashlib.sha256(raw).hexdigest()[:12], replace=False)
+            elif name == "test_cases.json":
+                for i, case in enumerate(data["cases"]):  # a microsecond apart: they keep their order
+                    counts["test_cases"] += evaluation.save_app_case(case, stamp(modified + i / 1e6), replace=False)
+        except (ValueError, KeyError, TypeError, AttributeError) as err:  # bad JSON or not the app's own shape
+            raise BackupError(f"{name} could not be read: {type(err).__name__}: {err}") from None
+    return counts
+
+
+def import_old_files():
+    """Once for each database, when the app starts: copy the files in output/ that the app kept before into the
+    database. The files are left as they are. Returns the counts, or None when it was done before."""
+    if query("SELECT 1 FROM audit WHERE action = 'files_imported' LIMIT 1"):
+        return None
+    try:
+        counts = import_old(old_files(OLD))
+    except BackupError as err:  # tried again at the next start; nothing is lost, the files stay
+        print(f"Could not copy the old files in {OLD} into the database: {err}", file=sys.stderr)
+        return None
+    log(None, "files_imported", folder=str(OLD), **counts)
+    return counts
 
 
 def record_counts():
@@ -99,23 +170,21 @@ def make(db, by, prune=True):
         try:
             # shortcut: records changed while the backup runs (seconds) may be caught half-way; back up when quiet
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-                counts = {}
-                for rtype in record_counts():
-                    found = all_records(rtype)
-                    z.writestr(f"fhir/{rtype}.ndjson", "\n".join(json.dumps(r, separators=(",", ":")) for r in found))
-                    counts[rtype] = len(found)
-                if Path(db).exists():
+                if _postgres(db):  # first: a pg_dump older than the server fails here, before the long FHIR export
+                    with tempfile.TemporaryDirectory() as tmp:  # pg_dump reads one consistent snapshot
+                        _pg("pg_dump", db, "--format=custom", "--file", str(Path(tmp) / "app.pgdump"))
+                        z.write(Path(tmp) / "app.pgdump", "app/app.pgdump")
+                elif Path(db).exists():
                     with tempfile.TemporaryDirectory() as tmp:  # SQLite's own copy stays consistent while the app writes
                         copy = Path(tmp) / "app.db"
                         with closing(sqlite3.connect(db)) as src, closing(sqlite3.connect(copy)) as dst:
                             src.backup(dst)
                         z.write(copy, "app/app.db")
-                for name, src in _files().items():
-                    if src.is_file():
-                        z.write(src, f"app/{name}")
-                    elif src.is_dir():
-                        for f in sorted(p for p in src.rglob("*") if p.is_file()):
-                            z.write(f, f"app/{name}/{f.relative_to(src).as_posix()}")
+                counts = {}
+                for rtype in record_counts():
+                    found = all_records(rtype)
+                    z.writestr(f"fhir/{rtype}.ndjson", "\n".join(json.dumps(r, separators=(",", ":")) for r in found))
+                    counts[rtype] = len(found)
                 z.writestr("backup.json", json.dumps({
                     "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "by": by,
                     "fhir": mcp_server.FHIR, "records": counts, "total_records": sum(counts.values())}))
@@ -178,32 +247,38 @@ def records_in(z):
 
 
 def restore(path, db):
-    """Put the app's files and the FHIR records back as they were in the backup at path."""
+    """Put the app's database and the FHIR records back as they were in the backup at path."""
     from pa_packet.web import fhir_send
-    targets = {"app.db": Path(db)} | _files()
+    database = "app.pgdump" if _postgres(db) else "app.db"
     with zipfile.ZipFile(path) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
         for n in names:  # nothing may land outside the app's own files (a hand-made zip could try "../")
             top = n.split("/")[1] if n.startswith("app/") else None
-            if ".." in n.split("/") or not (n == "backup.json" or n.startswith("fhir/") or top in targets):
+            if top in {"app.db", "app.pgdump"} - {database}:
+                raise BackupError(f"This backup's accounts and audit log are in {top}, from the "
+                                  f"{'SQLite' if top == 'app.db' else 'Docker (Postgres)'} setup; restore it there.")
+            if ".." in n.split("/") or not (n == "backup.json" or n.startswith("fhir/") or top in (database, *OLD_FILES)):
                 raise BackupError(f"Not a PA-Packet backup: it holds {n}.")
-        safety = make(db, "before restore", prune=False)
-        for target in targets.values():  # what is there now is in the safety backup
-            if target.is_dir():
-                shutil.rmtree(target)
-            elif target.exists() and target.name != "app.db":
-                target.unlink()
+        safety = make(db, "before restore", prune=False)  # what is there now
+        old = {n[4:]: (z.read(n), datetime(*z.getinfo(n).date_time).timestamp())
+               for n in names if n.startswith("app/") and n.split("/")[1] in OLD_FILES}
         for n in (n for n in names if n.startswith("app/")):
-            top, _, rest = n[4:].partition("/")
+            top = n[4:].partition("/")[0]
+            if top == "app.pgdump":  # drops and remakes the tables, the audit log's triggers with them, in one transaction
+                with tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / "app.pgdump").write_bytes(z.read(n))
+                    _pg("pg_restore", db, "--clean", "--if-exists", "--single-transaction", str(Path(tmp) / "app.pgdump"))
+                continue
             if top == "app.db":  # copied page by page into the existing file, so the audit log's triggers stay
                 with tempfile.TemporaryDirectory() as tmp:
                     (Path(tmp) / "app.db").write_bytes(z.read(n))
                     with closing(sqlite3.connect(Path(tmp) / "app.db")) as src, closing(sqlite3.connect(db)) as dst:
                         src.backup(dst)
-                continue
-            dest = targets[top] / rest if rest else targets[top]
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(z.read(n))
+        if old:  # a backup from before these had tables: its files replace the rows, not what is in output/ now
+            init_db()
+            for table in APP_TABLES:
+                query(f"DELETE FROM {table}")
+            log(None, "files_imported", backup=path.name, **import_old(old))
         restored = put_all(batches(records_in(z)), fhir_send)
     return {"records": restored, "safety_backup": safety["file"]}
 
@@ -216,8 +291,9 @@ def main():
     r.add_argument("file", type=Path)
     r.add_argument("--yes", action="store_true", help="do not ask first")
     args = ap.parse_args()
-    from pa_packet import web
+    from pa_packet import db, web
     web.init_db()
+    import_old_files()
     if args.command == "list":
         for b in backups():
             print(f"{b['file']}  {b['created']}  {b['total_records']} records  {b['size'] // 1024} KB  by {b['by']}")
@@ -225,11 +301,11 @@ def main():
         if not args.yes and input(f"Restore {args.file.name} to {mcp_server.FHIR} and output/? Stop the app first. "
                                   "Type yes: ").strip().lower() != "yes":
             sys.exit("not restored")
-        result = restore(args.file, web.DB)
+        result = restore(args.file, db.DATABASE_URL or db.DB)
         web.log(None, "backup_restored", file=args.file.name, records=result["records"], safety=result["safety_backup"])
         print(f"restored {result['records']} records; what was there before is in {result['safety_backup']}")
     else:
-        b = make(web.DB, "command line")
+        b = make(db.DATABASE_URL or db.DB, "command line")
         web.log(None, "backup_made", file=b["file"], records=b["total_records"], by="command line")
         print(f"saved {DIR / b['file']}: {b['total_records']} records, {b['size'] // 1024} KB")
 

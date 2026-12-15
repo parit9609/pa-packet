@@ -1,3 +1,6 @@
+# docker compose up -d          FHIR server + Postgres + the app at http://127.0.0.1:8000 (needs .env: .env.example)
+# docker compose up -d fhir     only the FHIR server, for the app run from the venv on SQLite
+# docker compose --profile local-model up -d ollama    a local model, for the Phase 4 experiment
 services:
   fhir:
     image: hapiproject/hapi:v9.0.0-1  # pinned: the version the app and the backups were tested with
@@ -13,5 +16,62 @@ services:
       - fhir-data:/home/nonroot
     restart: unless-stopped
 
+  db:
+    image: postgres:17.12  # pinned; the app image's pg_dump is 17 and must not be older than the server
+    environment:
+      POSTGRES_USER: pa_packet
+      POSTGRES_DB: pa_packet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # from .env; Postgres will not start without one
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pa_packet", "-d", "pa_packet"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped  # no port on the host: only the app reaches it
+
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      # the db service below, unless .env sets DATABASE_URL to a hosted Postgres such as Neon (README)
+      DATABASE_URL: ${DATABASE_URL:-postgresql://pa_packet:${POSTGRES_PASSWORD:-}@db:5432/pa_packet}
+      FHIR_BASE_URL: http://fhir:8080/fhir
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}  # from `claude setup-token`: your Claude plan
+      OLLAMA_HOST: http://ollama:11434  # for scripts/run_eval.py --model ollama:... in here (profile local-model)
+    volumes:
+      - ./output:/app/output  # backups; older policies, runs and test cases are copied into Postgres once
+    depends_on:
+      db:
+        condition: service_healthy
+      fhir:
+        condition: service_started
+    restart: unless-stopped
+
+  ollama:  # Phase 4 experiment only: a local model for scripts/run_eval.py --model ollama:...; the app still uses Claude
+    image: ollama/ollama:0.40.21
+    profiles: ["local-model"]  # docker compose --profile local-model up -d ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_NO_CLOUD: "1"  # local models only: nothing leaves this machine
+      OLLAMA_FLASH_ATTENTION: "1"  # with an 8-bit cache, half the memory for the long context,
+      OLLAMA_KV_CACHE_TYPE: q8_0   # so more of the model fits on a small GPU
+      LLAMA_ARG_CACHE_RAM: "0"  # no saved-prompt cache: it grew ~100 MB a case until RAM ran out and the runner died
+    deploy:
+      resources:
+        reservations:
+          devices:  # an NVIDIA GPU; without one, delete these lines and it runs on the CPU, slowly
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
 volumes:
   fhir-data:
+  db-data:
+  ollama-models:

@@ -7,26 +7,24 @@ records; Claude's tools stay read-only.
     .venv/Scripts/python -m pa_packet.web                  # serves http://127.0.0.1:8000
 """
 import argparse
-import base64
 import getpass
 import hashlib
 import hmac
 import json
 import re
 import secrets
-import sqlite3
-import struct
 import sys
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
+import pyotp
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -36,18 +34,19 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from pa_packet import agent, backup, evaluation, mcp_server, policies, records, sandbox
+from pa_packet import agent, backup, crd, db, dtr, evaluation, jobs, mcp_server, policies, records, sandbox
+from pa_packet.db import init_db, log, now, query
 from pa_packet.fhir_tools import SEARCHABLE, day, entered_in_error, main_date, name, note_text, summarize
 from pa_packet.packet import decide
 from pa_packet.synthea import problems_with_base
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
-DB = ROOT / "output" / "app.db"
 SYNTHEA = ROOT / "output" / "synthea" / "out" / "fhir"
 MANIFEST = ROOT / "output" / "cases" / "manifest.json"
 COOKIE = "pa_session"
 SESSION_SECONDS = 8 * 3600
+IDLE_SECONDS = 30 * 60  # a session also ends after 30 minutes without a request
 USERNAME = re.compile(r"[a-z0-9_.-]{2,32}")
 FHIR_ID = re.compile(r"[A-Za-z0-9\-.]{1,64}")
 STATUSES = ("met", "not_met", "insufficient")
@@ -62,50 +61,6 @@ CHART_ACTIONS = CHART_CHANGES + ("create_patient", "load_sample_patient", "impor
 FILE_TEST_PATIENTS = {m["patient"] for m in json.loads(MANIFEST.read_text())} if MANIFEST.exists() else set()
 LEGACY_POLICY = {"cpt": "72148", "version": 1}  # drafts from before policies had versions: all lumbar MRI, version 1
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
-    role TEXT NOT NULL DEFAULT 'viewer', must_change INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, username TEXT,
-    action TEXT NOT NULL, case_id TEXT, detail TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
-    BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
-    BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
-"""
-
-
-# ---------- storage ----------
-
-def query(sql, params=()):
-    with closing(sqlite3.connect(DB, timeout=10)) as con, con:
-        con.row_factory = sqlite3.Row
-        return [dict(r) for r in con.execute(sql, params)]
-
-
-def init_db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(DB)) as con, con:
-        con.executescript(SCHEMA)
-        cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
-        if "role" not in cols:  # accounts from before roles were made on the command line, so they are admins
-            con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'viewer'")
-            con.execute("UPDATE users SET role = 'admin'")
-        for col, kind in (("must_change", "INTEGER NOT NULL DEFAULT 0"), ("disabled", "INTEGER NOT NULL DEFAULT 0"),
-                          ("totp_secret", "TEXT"), ("totp_pending", "TEXT"), ("totp_last", "INTEGER NOT NULL DEFAULT 0"),
-                          ("totp_required", "INTEGER NOT NULL DEFAULT 0")):
-            if col not in cols:  # two-step sign-in: the app's secret, one being set up, the last code used, required
-                con.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def log(username, action, case_id=None, **detail):
-    query("INSERT INTO audit (at, username, action, case_id, detail) VALUES (?, ?, ?, ?, ?)",
-          (now(), username, action, case_id, json.dumps(detail)))
-
 
 def password_hash(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1)
@@ -116,12 +71,18 @@ def token_hash(token):
 
 
 def session_user(request):
+    """The signed-in user, or None once the session is 8 hours old or has been idle for 30 minutes. A page that
+    polls while Claude works (a queued packet, a running evaluation) keeps its session alive until the work ends."""
     token = request.cookies.get(COOKIE)
     if not token:
         return None
-    rows = query("SELECT u.username, u.role, u.must_change, u.totp_secret IS NOT NULL AS two_step, "
+    t, now_ = token_hash(token), time.time()
+    rows = query("SELECT u.username, u.role, u.must_change, CAST(u.totp_secret IS NOT NULL AS INTEGER) AS two_step, "
                  "u.totp_required AS two_step_required FROM sessions s JOIN users u ON u.username = s.username "
-                 "WHERE s.token_hash = ? AND s.expires > ? AND u.disabled = 0", (token_hash(token), time.time()))
+                 "WHERE s.token_hash = ? AND s.expires > ? AND s.last_seen > ? AND u.disabled = 0",
+                 (t, now_, now_ - IDLE_SECONDS))
+    if rows:  # at most one write a minute per session
+        query("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?", (now_, t, now_ - 60))
     return rows[0] if rows else None
 
 
@@ -146,10 +107,8 @@ def too_many_failures(username):
 
 
 def totp(secret, step):
-    """The 6-digit code of a 30-second time step, as authenticator apps make it (RFC 6238)."""
-    mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), "sha1").digest()
-    offset = mac[-1] & 15
-    return f"{(int.from_bytes(mac[offset:offset + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+    """The 6-digit code of a 30-second time step, as authenticator apps make it (RFC 6238, by pyotp)."""
+    return pyotp.TOTP(secret).generate_otp(step)
 
 
 def totp_step(secret, code, last_step):
@@ -160,7 +119,7 @@ def totp_step(secret, code, last_step):
         return None
     now_step = int(time.time()) // 30
     return next((s for s in (now_step - 1, now_step, now_step + 1)
-                 if s > last_step and hmac.compare_digest(totp(secret, s), code)), None)
+                 if s > last_step and pyotp.utils.strings_equal(totp(secret, s), code)), None)
 
 
 def active_admins():
@@ -185,7 +144,7 @@ def fhir_send(method, path, body):
         raise mcp_server.ToolError(f"the FHIR server refused the change: {text[:300]}") from err
     except urllib.error.URLError as err:
         raise mcp_server.ToolError(f"cannot reach the FHIR server at {mcp_server.FHIR} ({err.reason}); "
-                                   "start it with: docker compose up -d") from err
+                                   "start it with: docker compose up -d fhir") from err
 
 
 def fhir_put(resource):
@@ -221,13 +180,16 @@ def all_requests():
     error, with its patient."""
     found = fhir_search("ServiceRequest?" + urllib.parse.urlencode({"_include": "ServiceRequest:subject", "_count": 200}))
     patients = {f"Patient/{r['id']}": r for r in found if r["resourceType"] == "Patient"}
+    approved = active_services()  # as mcp_server.request_policy decides, with one query for every request
     return [(r, patients.get(r.get("subject", {}).get("reference"))) for r in found
-            if r["resourceType"] == "ServiceRequest" and mcp_server.request_policy(r) and not entered_in_error(r)]
+            if r["resourceType"] == "ServiceRequest" and not entered_in_error(r)
+            and any(c.get("code") in approved for c in (r.get("code") or {}).get("coding", []))]
 
 
 def active_services():
     """{cpt: service name} for every service with an approved policy: what a new request may order."""
-    return {cpt: p["service"] for cpt in policies.services() if (p := policies.active(cpt))}
+    return {cpt: approved[-1]["policy"]["service"] for cpt, vs in policies.services().items()
+            if (approved := [v for v in vs if v["status"] == "approved"])}
 
 
 def packet_patient(packet_id):
@@ -245,16 +207,21 @@ def clean_synthea_files():
 
 # ---------- drafts, reviews and the Claude queue ----------
 
+def current_drafts(packet_id=None):
+    """{packet: the newest saved agent result}, for one packet or all, skipping runs where Claude itself failed. A
+    draft asked for from the packet page (run "app") wins over evaluation runs, so running the evaluation never
+    resets a review."""
+    found = {}
+    for r in query("SELECT packet, run, id, result FROM drafts WHERE (error_kind IS NULL OR error_kind <> 'claude')"
+                   + (" AND packet = ?" if packet_id else "")
+                   + " ORDER BY CASE WHEN run = 'app' THEN 0 ELSE 1 END, saved_at DESC", (packet_id,) if packet_id else ()):
+        if r["packet"] not in found:
+            found[r["packet"]] = json.loads(r["result"]) | {"id": r["id"], "run": r["run"]}
+    return found
+
+
 def current_draft(packet_id):
-    """The newest saved agent result for the packet, skipping runs where Claude itself failed. A draft asked for
-    from the packet page (run "app") wins over evaluation runs, so running the evaluation never resets a review."""
-    paths = agent.RUNS.glob(f"*/{packet_id}.json")
-    for path in sorted(paths, key=lambda p: (p.parent.name == "app", p.stat().st_mtime), reverse=True):
-        raw = path.read_bytes()
-        result = json.loads(raw)
-        if result.get("error_kind") != "claude":
-            return result | {"id": hashlib.sha256(raw).hexdigest()[:12], "run": path.parent.name}
-    return None
+    return current_drafts(packet_id).get(packet_id)
 
 
 def review_state(events, draft):
@@ -315,55 +282,42 @@ def test_case_of(packet_id):
     return next((c for c in evaluation.all_cases() if evaluation.packet_of(c) == packet_id), None)
 
 
-QUEUE_LOCK = threading.Lock()
-QUEUE = []         # [(packet_id, username)] waiting for Claude
-CURRENT = {}       # {"id": packet_id} while Claude drafts it
-WORKER = {"thread": None}
-
-
-def queue_state(packet_id):
-    with QUEUE_LOCK:
-        if CURRENT.get("id") == packet_id:
-            return {"state": "drafting"}
-        waiting = [q[0] for q in QUEUE]
-        if packet_id in waiting:
-            return {"state": "queued", "ahead": waiting.index(packet_id) + bool(CURRENT)}
-    return None
-
-
-def enqueue(packet_id, username):
-    """Claude drafts one packet at a time, in the order asked, which keeps plan usage predictable."""
-    with QUEUE_LOCK:
-        if CURRENT.get("id") == packet_id or any(q[0] == packet_id for q in QUEUE):
-            return False
-        log(username, "run_agent", packet_id, model=agent.DEFAULT_MODEL)
-        QUEUE.append((packet_id, username))
-        if WORKER["thread"] is None:
-            WORKER["thread"] = threading.Thread(target=_drain, daemon=True)
-            WORKER["thread"].start()
-    return True
-
-
-def _drain():
-    while True:
-        with QUEUE_LOCK:
-            if not QUEUE:
-                CURRENT.clear()
-                WORKER["thread"] = None
-                return
-            packet_id, username = QUEUE.pop(0)
-            CURRENT["id"] = packet_id
-        try:
-            r = agent.run_case(f"ServiceRequest/{packet_id}", "app")
-            log(username, "agent_finished", packet_id, decision=r.get("decision"), error=r.get("error"))
-        except Exception as err:  # noqa: BLE001 - recorded, so people see why there is no new draft
-            log(username, "agent_finished", packet_id, error=f"{type(err).__name__}: {err}")
-
-
 # ---------- HTTP plumbing ----------
 
 def error(message, status):
     return JSONResponse({"error": message}, status_code=status)
+
+
+def download(content, filename, media_type="application/json"):
+    """JSON the browser saves as a file. filename: made only of checked IDs."""
+    return JSONResponse(content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+class RateLimit:
+    """At most `limit` requests per key in each `window` seconds. Counted in this process's memory with the standard
+    library only, so the counts reset when the app restarts."""
+
+    def __init__(self, limit, window=60):
+        self.limit, self.window, self.counts, self.lock = limit, window, {}, threading.Lock()
+
+    def allow(self, key):
+        now_ = time.monotonic()
+        with self.lock:
+            if len(self.counts) > 10_000:  # forget finished windows, so many addresses cannot fill memory
+                self.counts = {k: v for k, v in self.counts.items() if now_ - v[0] < self.window}
+            start, n = self.counts.get(key, (now_, 0))
+            if now_ - start >= self.window:
+                start, n = now_, 0
+            if n >= self.limit:
+                return False
+            self.counts[key] = (start, n + 1)
+            return True
+
+
+# Sign-in attempts a minute from one address, on top of the 5-failures lock per account. Behind a proxy on this
+# machine, uvicorn takes the address from X-Forwarded-For; every visitor of one proxy may then share an address.
+LOGIN_LIMIT = RateLimit(20)
+WRITE_LIMIT = RateLimit(120)  # changes (POSTs) a minute by one signed-in user
 
 
 async def json_body(request):
@@ -388,13 +342,16 @@ def api(path, fn, perm=None, method="GET"):
 
 class Guard(BaseHTTPMiddleware):
     """Signed-in users only for /api, a new password first after a reset, JSON-only writes (with the SameSite
-    cookie this blocks cross-site form posts), and security headers on every response."""
+    cookie this blocks cross-site form posts), rate limits on sign-in and writes, and security headers on every
+    response."""
 
     async def dispatch(self, request, call_next):
         path = request.url.path
         if path.startswith("/api/"):
             if request.method == "POST" and not request.headers.get("content-type", "").startswith("application/json"):
                 return error("send JSON", 415)
+            if path == "/api/login" and not LOGIN_LIMIT.allow(request.client.host if request.client else ""):
+                return error("Too many sign-in attempts from your address. Wait a minute and try again.", 429)
             user = request.state.user = session_user(request)
             if path != "/api/login":
                 if not user:
@@ -404,6 +361,8 @@ class Guard(BaseHTTPMiddleware):
                 if user["two_step_required"] and not user["two_step"] and not (
                         path in ("/api/me", "/api/logout") or path.startswith("/api/account/")):
                     return error("Set up two-step sign-in first (My account).", 403)
+                if request.method == "POST" and not WRITE_LIMIT.allow(user["username"]):
+                    return error("Too many changes in a short time. Wait a minute and try again.", 429)
         response = await call_next(request)
         response.headers.update({
             "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -445,20 +404,29 @@ def login(request, body):
                                      (step, username, step)):
             log(username, "login_failed", reason="wrong two-step code")
             return JSONResponse({"error": "Wrong or used code. Enter the newest code from your app.", "need_code": True}, 401)
-    token = secrets.token_urlsafe(32)
-    query("DELETE FROM sessions WHERE expires < ?", (time.time(),))
-    query("INSERT INTO sessions VALUES (?, ?, ?)", (token_hash(token), username, time.time() + SESSION_SECONDS))
+    token, now_ = secrets.token_urlsafe(32), time.time()
+    query("DELETE FROM sessions WHERE expires < ? OR last_seen < ?", (now_, now_ - IDLE_SECONDS))
+    query("INSERT INTO sessions (token_hash, username, expires, last_seen) VALUES (?, ?, ?, ?)",
+          (token_hash(token), username, now_ + SESSION_SECONDS, now_))
     log(username, "login")
     response = JSONResponse({"username": username, "role": rows[0]["role"], "must_change": bool(rows[0]["must_change"])})
-    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", path="/")
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True, samesite="strict", path="/",
+                        secure=over_tls(request))
     return response
+
+
+def over_tls(request):
+    """True when the browser reached the app over HTTPS: uvicorn serving TLS itself, or a proxy on this machine
+    (uvicorn trusts X-Forwarded-Proto from 127.0.0.1 only) saying it did. Plain http://127.0.0.1 gets no Secure flag,
+    so local sign-in keeps working."""
+    return request.url.scheme == "https"
 
 
 def logout(request, body):
     query("DELETE FROM sessions WHERE token_hash = ?", (token_hash(request.cookies.get(COOKIE, "")),))
     log(request.state.user["username"], "logout")
     response = JSONResponse({"ok": True})
-    response.delete_cookie(COOKIE, path="/")
+    response.delete_cookie(COOKIE, path="/", secure=over_tls(request), httponly=True, samesite="strict")
     return response
 
 
@@ -489,7 +457,7 @@ def start_two_step(request, body):
     if not password_ok(username, body.get("password")):
         log(username, "login_failed", reason="wrong password at two-step setup")
         return error("Your password is wrong.", 400)
-    secret = base64.b32encode(secrets.token_bytes(20)).decode()
+    secret = pyotp.random_base32()  # 160 bits, base32, like the secrets made before pyotp: those keep working
     query("UPDATE users SET totp_pending = ? WHERE username = ?", (secret, username))
     uri = "otpauth://totp/" + urllib.parse.quote(f"PA-Packet:{username}") + "?" + urllib.parse.urlencode(
         {"secret": secret, "issuer": "PA-Packet"})
@@ -529,7 +497,7 @@ def stop_two_step(request, body):
 
 
 def list_users(request):
-    return {"users": query("SELECT username, role, must_change, disabled, totp_secret IS NOT NULL AS two_step, "
+    return {"users": query("SELECT username, role, must_change, disabled, CAST(totp_secret IS NOT NULL AS INTEGER) AS two_step, "
                            "totp_required AS two_step_required FROM users ORDER BY username")}
 
 
@@ -693,9 +661,9 @@ def get_patient(request):
             rows.append({"summary": summarize(r, today, names), "removed": removed, "editable": editable,
                          "form": records.to_form(r) if editable else None})
         sections[t] = rows
-    events = {}
-    for e in query("SELECT * FROM audit WHERE case_id IN (%s) ORDER BY id" % ",".join("?" * len(sections["ServiceRequest"])),
-                   [row["summary"]["id"].split("/")[1] for row in sections["ServiceRequest"]]):
+    events, ids = {}, [row["summary"]["id"].split("/")[1] for row in sections["ServiceRequest"]]
+    for e in (query("SELECT * FROM audit WHERE case_id IN (%s) ORDER BY id" % ",".join("?" * len(ids)), ids)
+              if ids else []):  # Postgres refuses an empty IN ()
         events.setdefault(e["case_id"], []).append(e)
     requests = []
     for row in sections["ServiceRequest"]:
@@ -806,15 +774,16 @@ def list_packets(request):
         events.setdefault(e["case_id"], []).append(e)
     new, tests, locked = [], [], locked_patients()
     case_ids = {evaluation.packet_of(c) for c in evaluation.all_cases()}
+    drafts, waiting = current_drafts(), jobs.waiting()
     for sr, p in all_requests():
         pid = sr["id"]
-        draft = current_draft(pid)
+        draft = drafts.get(pid)
         row = {"id": pid, "patient": patient_view(p, locked) if p else {"name": "?", "id": None},
                "service": name(sr.get("code")), "cpt": (sr.get("code", {}).get("coding") or [{}])[0].get("code"),
                "date": sr.get("authoredOn", "")[:10], "test_case": pid in case_ids,
                "draft_decision": (draft or {}).get("decision"), "draft_error": (draft or {}).get("error"),
                "citation_problems": sum(bool(a["problems"]) for a in ((draft or {}).get("answers") or {}).values()),
-               "status": status_label(draft, review_state(events.get(pid, []), draft)), "queue": queue_state(pid)}
+               "status": status_label(draft, review_state(events.get(pid, []), draft)), "queue": waiting.get(pid)}
         (tests if row["test_case"] else new).append(row)
     new.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
     return {"packets": new + sorted(tests, key=lambda r: r["id"])}
@@ -843,8 +812,8 @@ def get_packet(request):
     return {
         "id": pid, "request": req, "patient": patient_view(patient), "policy": policy,
         "current_policy_version": current["version"], "test_case": case,
-        "draft": draft, "review": review, "queue": queue_state(pid), "removed": entered_in_error(sr),
-        "stale": staleness(draft, req["patient"]),
+        "draft": draft, "review": review, "queue": jobs.waiting().get(pid), "removed": entered_in_error(sr),
+        "stale": staleness(draft, req["patient"]), "coverage": crd.check(sr, current["cpt"]),
         "records": cited_records(cited + labelled, req["patient"], day(req["request_date"])),
         "audit": [e | {"detail": json.loads(e["detail"])} for e in reversed(events)]}
 
@@ -930,19 +899,53 @@ def decide_packet(request, body):
 
 
 def run_agent(request, body):
+    """Queue a draft (jobs.py). When the coverage check says no prior authorization is needed, only with
+    anyway: true, since that draft would be wasted work."""
     pid = packet_id_or_none(request)
     sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
-    if sr is None or not mcp_server.request_policy(sr) or entered_in_error(sr):
+    policy = mcp_server.request_policy(sr) if sr else None
+    if policy is None or entered_in_error(sr):
         return error("No such packet.", 404)
-    if not enqueue(pid, request.state.user["username"]):
+    coverage, anyway = crd.check(sr, policy["cpt"]), body.get("anyway") is True
+    if coverage["pa_needed"] == "no" and not anyway:
+        return error(f"The coverage check says no prior authorization is needed: {coverage['why']} "
+                     "Draft anyway only if you know the insurer needs one.", 409)
+    if not jobs.add(pid, request.state.user["username"], pa_needed=coverage["pa_needed"], payer=coverage["payer"],
+                    **({"anyway": True} if anyway and coverage["pa_needed"] == "no" else {})):
         return error("This packet is already waiting for Claude or being drafted.", 409)
-    return {"queue": queue_state(pid)}
+    return {"queue": jobs.waiting().get(pid)}
+
+
+def packet_or_404(request):
+    """The packet's order and its policy in force, or (None, None)."""
+    pid = packet_id_or_none(request)
+    sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
+    policy = mcp_server.request_policy(sr) if sr and not entered_in_error(sr) else None
+    return (sr, policy) if policy else (None, None)
+
+
+def coverage_check(request):
+    """The coverage check as a CRD service would answer an EHR (CDS Hooks), to download."""
+    sr, policy = packet_or_404(request)
+    if sr is None:
+        return error("No such packet.", 404)
+    reply = crd.cds_hooks(sr, crd.check(sr, policy["cpt"]), dtr.canonical(policy["cpt"], policy["version"]))
+    return download(reply, f"coverage-check-{sr['id']}.json")
+
+
+def export_packet(request):
+    """The packet as a FHIR QuestionnaireResponse (dtr.py), to download; recorded in the audit log."""
+    sr, policy = packet_or_404(request)
+    draft = current_draft(sr["id"]) if sr else None
+    if not draft or not draft.get("answers"):
+        return error("There is no draft to export yet.", 404)
+    review = review_state(packet_events(sr["id"]), draft)
+    log(request.state.user["username"], "export_packet", sr["id"], draft=draft["id"], format="QuestionnaireResponse")
+    return download(dtr.response(sr["id"], draft_policy(draft) or policy, draft, review, sr["subject"]["reference"]),
+                    f"packet-{sr['id']}.json", "application/fhir+json")
 
 
 # ---------- test cases and evaluation runs ----------
-
-TEST_LOCK = threading.Lock()
-
 
 def label_test_case(request, body):
     """Mark a packet as a test case with the correct answer to every criterion, or change its labels. Each cited
@@ -972,8 +975,7 @@ def label_test_case(request, body):
     case = {"id": pid, "request": f"ServiceRequest/{pid}", "patient": sr["subject"]["reference"], "summary": summary,
             "source": "app", "policy": {"cpt": policy["cpt"], "version": policy["version"]},
             "approve_if": policy["approve_if"], "expected": expected, "labeled_by": username, "labeled_at": now()}
-    with TEST_LOCK:
-        evaluation.save_app_cases([c for c in evaluation.app_cases() if c["id"] != pid] + [case])
+    evaluation.save_app_case(case)
     log(username, "label_test_case", pid, patient=case["patient"], summary=summary,
         labels={k: v["status"] for k, v in expected.items()})
     return {"ok": True}
@@ -981,17 +983,14 @@ def label_test_case(request, body):
 
 def remove_test_case(request, body):
     pid = packet_id_or_none(request)
-    with TEST_LOCK:
-        cases = evaluation.app_cases()
-        if not any(c["id"] == pid for c in cases):
-            return error("This packet is not a test case made in the app.", 404)
-        evaluation.save_app_cases([c for c in cases if c["id"] != pid])
+    if not evaluation.remove_app_case(pid):
+        return error("This packet is not a test case made in the app.", 404)
     log(request.state.user["username"], "remove_test_case", pid)
     return {"ok": True}
 
 
 EVAL_LOCK = threading.Lock()
-EVAL = {}  # the evaluation run in progress: run, total, done, by, which, stop
+EVAL: dict = {}  # the evaluation run in progress: run, total, done, by, which, stop
 
 
 def eval_status():
@@ -1025,7 +1024,7 @@ def _run_eval(name, cases, username, stop):
             EVAL["done"] += 1
     try:
         s = evaluation.run(name, cases, agent.DEFAULT_MODEL, stop=stop, progress=progress)
-        log(username, "eval_finished", run=name, scored=s["cases_scored"], not_scored=len(s["not_scored"]),
+        log(username, "eval_finished", run=name, scored=s["cases_scored"], failed=len(s["failed"]), not_run=len(s["not_run"]),
             accuracy=s["answers"]["accuracy"], stopped=stop.is_set())
     except Exception as err:  # noqa: BLE001 - recorded, so people see why the run has no score
         log(username, "eval_finished", run=name, error=f"{type(err).__name__}: {err}")
@@ -1045,14 +1044,11 @@ def stop_eval(request, body):
 
 
 def eval_runs(request):
-    runs = sorted(agent.RUNS.glob("*/score.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     active = {cpt: policies.active(cpt) for cpt in policies.services()}
     cases = [c | {"service": (active.get(c["policy"]["cpt"]) or {}).get("service"),
                   "policy_changed": (active.get(c["policy"]["cpt"]) or {}).get("version") != c["policy"]["version"]}
              for c in evaluation.all_cases()]
-    return {"runs": [json.loads(p.read_text(encoding="utf-8")) | {"saved": datetime.fromtimestamp(
-        p.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")} for p in runs],
-            "running": eval_status(), "cases": cases}
+    return {"runs": evaluation.runs(), "running": eval_status(), "cases": cases}
 
 
 # ---------- coverage policies ----------
@@ -1075,6 +1071,15 @@ def list_policies(request):
     return {"policies": out}
 
 
+def policy_questionnaire(request):
+    """A policy version as a FHIR Questionnaire (dtr.py), to download."""
+    v = policies.get(request.path_params["cpt"], request.path_params["version"])
+    if v is None:
+        return error("No such policy version.", 404)
+    return download(dtr.questionnaire(v), f"questionnaire-{v['policy']['cpt']}-v{v['version']}.json",
+                    "application/fhir+json")
+
+
 def get_policy_version(request):
     cpt, version = request.path_params["cpt"], request.path_params["version"]
     v = policies.get(cpt, version)
@@ -1095,9 +1100,8 @@ def save_policy(request, body):
 
 def approve_policy(request, body):
     cpt, version, username = request.path_params["cpt"], request.path_params["version"], request.state.user["username"]
-    v = policies.approve(cpt, version, username)
-    log(username, "approve_policy", cpt=cpt, version=version, service=v["policy"]["service"],
-        self_approved=v["self_approved"])
+    v = policies.approve(cpt, version, username)  # refused when the approver wrote or edited the draft
+    log(username, "approve_policy", cpt=cpt, version=version, service=v["policy"]["service"])
     return {"ok": True}
 
 
@@ -1143,7 +1147,7 @@ def auto_backup(stop):
     while not stop.is_set():
         if (age := backup.age()) is None or age > backup.DAY:
             try:
-                b = backup.make(DB, "automatic")
+                b = backup.make(db.DATABASE_URL or db.DB, "automatic")
                 log(None, "backup_made", file=b["file"], records=b["total_records"], by="automatic")
             except Exception as err:  # noqa: BLE001  a failed backup must not stop the app; admins see it logged
                 log(None, "backup_failed", error=str(err)[:300])
@@ -1158,7 +1162,7 @@ def list_backups(request):
 
 def make_backup(request, body):
     try:
-        b = backup.make(DB, request.state.user["username"])
+        b = backup.make(db.DATABASE_URL or db.DB, request.state.user["username"])
     except backup.BackupError as err:
         return error(str(err), 409)
     log(request.state.user["username"], "backup_made", file=b["file"], records=b["total_records"])
@@ -1222,10 +1226,13 @@ async def server_error(request, exc):
 @asynccontextmanager
 async def lifespan(app):
     init_db()
+    backup.import_old_files()
     stop = threading.Event()
     threading.Thread(target=auto_backup, args=(stop,), daemon=True, name="auto-backup").start()
+    threading.Thread(target=jobs.work, args=(stop,), daemon=True, name="drafting").start()
     yield
     stop.set()
+    jobs.WAKE.set()
 
 
 app = Starlette(
@@ -1253,11 +1260,14 @@ app = Starlette(
         api("/api/packets/{packet}/review", review_answer, "review", "POST"),
         api("/api/packets/{packet}/decision", decide_packet, "review", "POST"),
         api("/api/packets/{packet}/run", run_agent, "draft", "POST"),
+        api("/api/packets/{packet}/coverage-check", coverage_check),
+        api("/api/packets/{packet}/questionnaire-response", export_packet),
         api("/api/packets/{packet}/test-case", label_test_case, "review", "POST"),
         api("/api/packets/{packet}/test-case/remove", remove_test_case, "review", "POST"),
         api("/api/policies", list_policies), api("/api/policies", save_policy, "edit_policy", "POST"),
         api("/api/policies/from-text", policy_from_text, "edit_policy", "POST"),
         api("/api/policies/{cpt}/{version:int}", get_policy_version),
+        api("/api/policies/{cpt}/{version:int}/questionnaire", policy_questionnaire),
         api("/api/policies/{cpt}/{version:int}/approve", approve_policy, "approve_policy", "POST"),
         api("/api/policies/{cpt}/{version:int}/discard", discard_policy, "edit_policy", "POST"),
         api("/api/eval", eval_runs), api("/api/eval/start", start_eval, "run_eval", "POST"),
@@ -1274,6 +1284,7 @@ app = Starlette(
 def main():
     ap = argparse.ArgumentParser(description="PA-Packet app")
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 only inside a container (docker-compose.yml)")
     sub = ap.add_subparsers(dest="command")
     add = sub.add_parser("adduser", help="create an account or reset its password (also re-enables it and turns "
                                          "two-step sign-in off, for a lost phone)")
@@ -1303,7 +1314,7 @@ def main():
         print(f"saved {username} ({args.role})")
     else:
         import uvicorn
-        uvicorn.run(app, host="127.0.0.1", port=args.port)
+        uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

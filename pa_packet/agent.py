@@ -3,22 +3,33 @@
 It runs Claude Code (`claude -p`) on your Claude plan. No API key is used: one in the environment is removed.
 
     .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri
+    .venv/Scripts/python -m pa_packet.agent ServiceRequest/c01-mri --model ollama:qwen2.5:7b
+
+A model named ollama:<name> is the Phase 4 experiment: a local model served by Ollama (docker-compose.yml, profile
+local-model) gets the same prompt, the same five MCP tools and nothing else, and its answers go through the same
+re-check. Claude stays the reference; the app always uses Claude.
 """
 import argparse
+import asyncio
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pa_packet import mcp_server
+from pa_packet import db, mcp_server
 from pa_packet.packet import decide, parse_reply
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNS = ROOT / "output" / "runs"
 DEFAULT_MODEL = "sonnet"  # uses less of the plan's usage limit than opus; --model opus to compare
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+LOCAL_TURNS, LOCAL_MINUTES = 30, 20  # Claude needs about 12 turns and under a minute for one packet
+LOCAL_OPTIONS = {"temperature": 0, "num_ctx": 32768}  # a whole chart listing must fit; Ollama's default is far less
 PROMPT = (
     "Fill the prior-authorization criteria for {request_id} using only the pa-packet tools. "
     "Follow the server instructions. Reply with only a JSON object and no other text, with one entry for "
@@ -41,6 +52,11 @@ POLICY_PROMPT = (
 
 class AgentError(Exception):
     """Claude Code could not produce a reply (not installed, usage limit, timeout)."""
+
+
+class ModelGaveUp(AgentError):
+    """The local model used up its turns or time without a final reply: its own failure, counted wrong, while
+    an AgentError (Ollama not running) stops the run."""
 
 
 def claude_exe():
@@ -66,7 +82,8 @@ def run_claude(args, model, stdin=None, minutes=15):
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        raise AgentError((proc.stderr or proc.stdout or f"claude exited with code {proc.returncode}").strip()[:500])
+        message = (proc.stderr or proc.stdout or f"claude exited with code {proc.returncode}").strip()[:500]
+        raise AgentError(message) from None
     if out.get("is_error") or proc.returncode:
         raise AgentError(str(out.get("result") or out.get("subtype") or "claude failed")[:500])
     return out
@@ -77,6 +94,65 @@ def ask_claude(request_id, model, first_criterion):
                        "--mcp-config", str(ROOT / ".mcp.json"), "--strict-mcp-config",
                        "--tools", "",  # no file tools, so Claude cannot open the answer key in eval/
                        "--allowedTools", "mcp__pa-packet"], model)
+
+
+def _ollama_chat(body, deadline):
+    req = urllib.request.Request(f"{OLLAMA}/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=max(deadline - time.time(), 1)) as resp:
+            return json.load(resp)  # the reply in "message", with its token counts
+    except TimeoutError:
+        raise ModelGaveUp(f"no final reply within {LOCAL_MINUTES} minutes") from None
+    except urllib.error.HTTPError as err:
+        raise AgentError(f"Ollama refused the request: {err.read().decode(errors='replace')[:300]}") from None
+    except urllib.error.URLError as err:
+        if isinstance(err.reason, TimeoutError):
+            raise ModelGaveUp(f"no final reply within {LOCAL_MINUTES} minutes") from None
+        raise AgentError(f"cannot reach Ollama at {OLLAMA} ({err.reason}); start it with: "
+                         "docker compose --profile local-model up -d ollama") from None
+
+
+async def _turns(client, request_id, name, first_criterion):
+    deadline = time.time() + LOCAL_MINUTES * 60
+    tools = [{"type": "function", "function": {"name": t.name, "description": t.description,
+                                               "parameters": t.input_schema}}
+             for t in (await client.list_tools()).tools]
+    messages = [{"role": "system", "content": client.instructions or ""},
+                {"role": "user", "content": PROMPT.format(request_id=request_id, first=first_criterion)}]
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    for turn in range(1, LOCAL_TURNS + 1):
+        body = {"model": name, "messages": messages, "tools": tools, "stream": False, "options": LOCAL_OPTIONS,
+                "keep_alive": "30m"}
+        out = await asyncio.to_thread(_ollama_chat, body, deadline)
+        usage["input_tokens"] += out.get("prompt_eval_count") or 0
+        usage["output_tokens"] += out.get("eval_count") or 0
+        reply = out["message"]
+        messages.append(reply)
+        if not reply.get("tool_calls"):
+            return {"result": reply.get("content") or "", "num_turns": turn, "usage": usage, "total_cost_usd": 0}
+        for call in reply["tool_calls"]:
+            fn = call.get("function") or {}
+            args = fn.get("arguments") if isinstance(fn.get("arguments"), dict) else {}
+            res = await client.call_tool(str(fn.get("name")), args)  # a wrong name or argument comes back as an error
+            messages.append({"role": "tool", "tool_name": fn.get("name"),
+                             "content": "\n".join(getattr(c, "text", "") for c in res.content)})
+    raise ModelGaveUp(f"no final reply within {LOCAL_TURNS} turns")
+
+
+async def _local_loop(request_id, name, first_criterion):
+    from mcp import Client
+    async with Client(mcp_server.server) as client:  # the MCP server in this process: the replies Claude gets
+        try:
+            return await _turns(client, request_id, name, first_criterion)
+        except AgentError as err:  # raised after the client closes, or its task group wraps it in an ExceptionGroup
+            failure = err
+    raise failure
+
+
+def ask_local(request_id, model, first_criterion):
+    """ask_claude's job done by a local model through Ollama, with the same five MCP tools and nothing else."""
+    return asyncio.run(_local_loop(request_id, model.removeprefix("ollama:"), first_criterion))
 
 
 def draft_policy(text, model=DEFAULT_MODEL):
@@ -92,21 +168,35 @@ def draft_policy(text, model=DEFAULT_MODEL):
     return reply
 
 
+def usage_of(out):
+    """Tokens and cost of one run, from `claude -p --output-format json` or the local loop. Input counts the prompt
+    cache too. cost_usd is what the run would cost at API prices, as Claude Code works it out: the plan is not billed
+    per packet. A local model costs nothing."""
+    u = out.get("usage") or {}
+    return {"input_tokens": sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens",
+                                                        "cache_creation_input_tokens")),
+            "output_tokens": u.get("output_tokens") or 0, "cost_usd": out.get("total_cost_usd")}
+
+
 def fill_packet(request_id, model=DEFAULT_MODEL):
     """Claude's answer to every policy criterion, each re-checked here, and the decision they lead to.
     An answer whose citations fail the check counts as insufficient in the decision."""
     started = time.time()
     policy = mcp_server.get_policy(request_id)
-    out = ask_claude(request_id, model, policy["criteria"][0]["id"])
+    result = {"request_id": request_id, "model": model, "policy": {"cpt": policy["cpt"], "version": policy["version"]},
+              "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    try:
+        out = (ask_local if model.startswith("ollama:") else ask_claude)(request_id, model, policy["criteria"][0]["id"])
+    except ModelGaveUp as err:
+        return result | {"error": f"The model gave no answer: {err}", "error_kind": "reply",
+                         "seconds": round(time.time() - started)}
     if mcp_server.get_policy(request_id)["version"] != policy["version"]:
         raise AgentError("A new version of the policy was approved while Claude was drafting. Ask again.")
-    result = {"request_id": request_id, "model": model, "policy": {"cpt": policy["cpt"], "version": policy["version"]},
-              "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "turns": out.get("num_turns"), "seconds": round(time.time() - started)}
+    result |= {"turns": out.get("num_turns"), "seconds": round(time.time() - started), "usage": usage_of(out)}
     try:
         reply = parse_reply(out.get("result") or "")
     except ValueError as err:
-        return result | {"error": f"Claude's reply was not a JSON object ({err})", "error_kind": "reply",
+        return result | {"error": f"The model's reply was not a JSON object ({err})", "error_kind": "reply",
                          "reply": (out.get("result") or "")[:2000]}
     answers = {}
     for criterion in policy["criteria"]:
@@ -125,16 +215,34 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
     return result
 
 
+def save(run, packet, text, saved_at=None, draft_id=None, replace=True):
+    """Keep one agent result (its JSON text) as run's answer for a packet, in the drafts table. replace=False keeps
+    an answer already there. True when the row was written."""
+    r = json.loads(text)
+    then = ("DO UPDATE SET id = excluded.id, model = excluded.model, decision = excluded.decision, "
+            "error_kind = excluded.error_kind, saved_at = excluded.saved_at, result = excluded.result"
+            if replace else "DO NOTHING")
+    return bool(db.query(
+        "INSERT INTO drafts (run, packet, id, model, decision, error_kind, saved_at, result) "
+        f"VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run, packet) {then} RETURNING packet",
+        (run, packet, draft_id or hashlib.sha256(text.encode()).hexdigest()[:12], r.get("model"), r.get("decision"),
+         r.get("error_kind"), saved_at or db.stamp(), text)))
+
+
+def saved(run, packet):
+    """The result saved as run's answer for a packet, or None."""
+    rows = db.query("SELECT result FROM drafts WHERE run = ? AND packet = ?", (run, packet))
+    return json.loads(rows[0]["result"]) if rows else None
+
+
 def run_case(request_id, run, model=DEFAULT_MODEL):
-    """fill_packet, saved to output/runs/<run>/<request id>.json; a failed Claude run is saved as an error."""
+    """fill_packet, saved as run's answer for the packet (save); a failed Claude run is saved as an error."""
     try:
         result = fill_packet(request_id, model)
     except (AgentError, mcp_server.ToolError) as err:
         result = {"request_id": request_id, "model": model, "error": str(err), "error_kind": "claude",
                   "created": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    path = RUNS / run / f"{request_id.split('/')[1]}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+    save(run, request_id.split("/")[1], json.dumps(result))
     return result
 
 

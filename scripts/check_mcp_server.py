@@ -16,7 +16,7 @@ from pa_packet import mcp_server  # noqa: E402
 
 spec = json.loads((ROOT / "eval/cases.json").read_text(encoding="utf-8"))
 manifest = {m["case"]: m for m in json.loads((ROOT / "output/cases/manifest.json").read_text())}
-fails = []
+fails: list[str] = []
 
 
 def check(ok, msg):

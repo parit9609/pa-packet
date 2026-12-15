@@ -1,0 +1,4 @@
+# Checks run on every push (.github/workflows/tests.yml); not needed to run the app.
+ruff==0.17.6
+mypy==2.4.1
+pip-audit==2.10.1

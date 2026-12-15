@@ -43,7 +43,7 @@ def _get(path_or_url):
         raise  # the server answered; callers decide what a 404 means
     except urllib.error.URLError as err:
         raise ToolError(f"cannot reach the FHIR server at {FHIR} ({err.reason}); "
-                        "start it with: docker compose up -d") from err
+                        "start it with: docker compose up -d fhir") from err
 
 
 def _read(ref):

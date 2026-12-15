@@ -96,17 +96,24 @@ def answer_correct(expected, got):
 
 
 def score_run(cases, results):
-    """cases: test cases with id, request, expected and approve_if. results: {case_id: agent result}. A case whose
-    Claude run failed (usage limit, timeout) is not scored; a reply that could not be read counts as wrong on every
-    criterion."""
-    by_criterion, wrong, not_scored = {}, [], []
-    decisions_ok = scored = problem_answers = 0
+    """cases: test cases with id, request, expected and approve_if. results: {case_id: agent result}. Every case
+    counts. One whose Claude run failed (usage limit, timeout), that the run never reached, or whose reply could not
+    be read is wrong on every criterion and in its decision, so a failure lowers the score instead of leaving it out."""
+    by_criterion, wrong, failed, not_run = {}, [], [], []
+    decisions_ok = problem_answers = 0
+    cites = {"given": 0, "pass_check": 0, "in_labels": 0}
+    usage = {"seconds": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": None}
     for case in cases:
         result = results.get(case["id"])
-        if result is None or result.get("error_kind") == "claude":
-            not_scored.append(case["id"])
-            continue
-        scored += 1
+        for k in ("input_tokens", "output_tokens", "cost_usd"):
+            if (n := ((result or {}).get("usage") or {}).get(k)) is not None:
+                usage[k] = (usage[k] or 0) + n
+        usage["seconds"] += (result or {}).get("seconds") or 0
+        if result is None:
+            not_run.append(case["id"])
+            result = {"error": "not run: the run stopped before this case; run it again to resume"}
+        elif result.get("error_kind") == "claude":
+            failed.append(case["id"])
         answers = result.get("answers") or {}
         for crit, expected in case["expected"].items():
             got = answers.get(crit)
@@ -115,6 +122,11 @@ def score_run(cases, results):
             tally["correct"] += ok
             tally["total"] += 1
             problem_answers += bool(got and got.get("problems"))
+            for c in (got or {}).get("citations") or []:
+                cites["given"] += 1
+                cites["pass_check"] += not any(p.startswith("cited record") and p.endswith(f": {c}")
+                                               for p in got.get("problems") or [])
+                cites["in_labels"] += c in expected["citations"]
             if not ok:
                 wrong.append({"case": case["id"], "request": case.get("request"), "criterion": crit, "expected": expected,
                               "got": got or {"error": result.get("error")}})
@@ -123,11 +135,17 @@ def score_run(cases, results):
     correct = sum(t["correct"] for t in by_criterion.values())
     total = sum(t["total"] for t in by_criterion.values())
     return {
-        "cases_scored": scored, "not_scored": not_scored,
+        "cases_scored": len(cases), "failed": failed, "not_run": not_run,
         "answers": {"correct": correct, "total": total, "accuracy": round(correct / total, 3) if total else None},
         "by_criterion": {c: t | {"accuracy": round(t["correct"] / t["total"], 3)} for c, t in by_criterion.items()},
-        "decisions": {"correct": decisions_ok, "total": scored,
-                      "accuracy": round(decisions_ok / scored, 3) if scored else None},
+        "decisions": {"correct": decisions_ok, "total": len(cases),
+                      "accuracy": round(decisions_ok / len(cases), 3) if cases else None},
         "answers_with_citation_problems": problem_answers,
+        # pass_check: the record exists, is this patient's and is not entered in error. in_labels: one of the
+        # records the hand label cites; the labels list the main evidence, not every record that supports it.
+        "citations": cites | {f"{k}_rate": round(cites[k] / cites["given"], 3) if cites["given"] else None
+                              for k in ("pass_check", "in_labels")},
+        # the runs' own time added up (two run at once, so the wall clock is shorter), tokens, API-equivalent cost
+        "usage": usage | {"cost_usd": round(usage["cost_usd"], 4) if usage["cost_usd"] is not None else None},
         "wrong": wrong,
     }

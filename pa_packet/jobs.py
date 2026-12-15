@@ -58,7 +58,7 @@ def claim():
     for j in query("UPDATE jobs SET state = 'failed', finished_at = ?, error = ? WHERE state = 'running' "
                    "AND lease_until < ? AND attempts >= ? RETURNING id, packet, username",
                    (db.stamp(), f"The drafting worker stopped {MAX_ATTEMPTS} times while drafting this packet. "
-                                "Ask Claude again.", now, MAX_ATTEMPTS)):
+                                "Draft it again.", now, MAX_ATTEMPTS)):
         log(j["username"], "agent_finished", j["packet"], job=j["id"], error="the drafting worker kept stopping")
     # The second test of the state stops two workers taking the same job: the one that waited on the row lock
     # sees it running and updates nothing.

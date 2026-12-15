@@ -144,7 +144,7 @@ class BackupTests(unittest.TestCase):
         with zipfile.ZipFile(bad, "w") as z:
             z.writestr("backup.json", "{}")
             z.writestr("app/../../evil.py", "print('x')")
-        with self.assertRaisesRegex(self.backup.BackupError, "Not a PA-Packet backup"):
+        with self.assertRaisesRegex(self.backup.BackupError, "Not a Chartproof backup"):
             self.backup.restore(bad, self.db)
         self.assertFalse((self.tmp / "backups").exists())  # refused before anything was written
 

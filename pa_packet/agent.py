@@ -62,7 +62,7 @@ class ModelGaveUp(AgentError):
 def claude_exe():
     path = os.environ.get("CLAUDE_BIN") or shutil.which("claude")
     if not path:
-        raise AgentError("Claude Code is not installed; see https://claude.com/claude-code")
+        raise AgentError("The drafting model is not installed on this server; see the README")
     if path.lower().endswith((".cmd", ".bat")):  # npm shim: run the real exe so cmd.exe never parses the prompt
         exe = Path(path).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
         if not exe.exists():
@@ -78,7 +78,7 @@ def run_claude(args, model, stdin=None, minutes=15):
         proc = subprocess.run(cmd, cwd=ROOT, env=env, input=stdin, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=minutes * 60)
     except subprocess.TimeoutExpired as err:
-        raise AgentError(f"Claude did not finish within {minutes} minutes") from err
+        raise AgentError(f"The draft did not finish within {minutes} minutes") from err
     try:
         out = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -162,9 +162,9 @@ def draft_policy(text, model=DEFAULT_MODEL):
     try:
         reply = parse_reply(out.get("result") or "")
     except ValueError as err:
-        raise AgentError(f"Claude's reply was not a JSON object ({err})") from err
+        raise AgentError(f"The model's reply was not a JSON object ({err})") from err
     if not isinstance(reply, dict):
-        raise AgentError("Claude's reply was not a JSON object")
+        raise AgentError("The model's reply was not a JSON object")
     return reply
 
 
@@ -191,7 +191,7 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
         return result | {"error": f"The model gave no answer: {err}", "error_kind": "reply",
                          "seconds": round(time.time() - started)}
     if mcp_server.get_policy(request_id)["version"] != policy["version"]:
-        raise AgentError("A new version of the policy was approved while Claude was drafting. Ask again.")
+        raise AgentError("A new version of the policy was approved while this packet was being drafted. Draft it again.")
     result |= {"turns": out.get("num_turns"), "seconds": round(time.time() - started), "usage": usage_of(out)}
     try:
         reply = parse_reply(out.get("result") or "")

@@ -1,5 +1,5 @@
 "use strict";
-// The PA-Packet app. Everything shown comes from the API; text is always added as text nodes, never as HTML.
+// The Chartproof app. Everything shown comes from the API; text is always added as text nodes, never as HTML.
 // Buttons a role may not use are hidden, but the server checks every action itself.
 // The API's own identifiers (record IDs and types, criterion keys, codes, file and run names) stay in links and
 // requests; the page shows people's words for them.
@@ -8,7 +8,7 @@ const view = document.getElementById("view");
 let ME = null;
 let OPTIONS = null;
 let pollTimer = null;
-let PENDING_POLICY = null; // Claude's reading of pasted policy text, waiting for the editor
+let PENDING_POLICY = null; // the drafted reading of pasted policy text, waiting for the editor
 
 const LABEL = {
   met: "Met", not_met: "Not met", insufficient: "Insufficient",
@@ -27,12 +27,12 @@ const ACTION = {
   user_disabled: "Disabled a user", user_enabled: "Enabled a user", password_reset: "Reset a password",
   create_patient: "Created a patient", load_sample_patient: "Loaded a sample patient", add_record: "Added a record",
   edit_record: "Edited a record", remove_record: "Removed a record (entered in error)", create_request: "Created a request",
-  open_case: "Opened a packet", open_packet: "Opened a packet", run_agent: "Asked Claude to draft",
-  agent_finished: "Claude finished drafting", review_answer: "Reviewed an answer", approve_packet: "Approved a packet",
+  open_case: "Opened a packet", open_packet: "Opened a packet", run_agent: "Asked for a draft",
+  agent_finished: "Draft finished", review_answer: "Reviewed an answer", approve_packet: "Approved a packet",
   send_back_packet: "Sent a packet back", print_packet: "Printed or saved the packet as PDF",
   export_packet: "Exported the packet as FHIR",
   save_policy_draft: "Saved a policy draft", approve_policy: "Approved a policy version", discard_policy: "Discarded a policy draft",
-  policy_from_text: "Asked Claude to draft rules from policy text", label_test_case: "Labelled a test case",
+  policy_from_text: "Asked for rules drafted from policy text", label_test_case: "Labelled a test case",
   remove_test_case: "Removed a test case", eval_started: "Started an evaluation run", eval_stopped: "Stopped an evaluation run",
   eval_finished: "Evaluation run finished",
   two_step_on: "Turned on two-step sign-in", two_step_off: "Turned off two-step sign-in",
@@ -159,7 +159,7 @@ const btnIcon = (name, text, attrs = {}) => h(attrs.href ? "a" : "button", { typ
 const busyLabel = (button, text) => button.replaceChildren(h("span", { class: "spinner", "aria-hidden": "true" }), text);
 const modelName = (m) => {
   const parts = String(m || "").replace(/^claude-/, "").replace(/-\d{8}$/, "").split("-").filter(Boolean);
-  return parts.length ? `Claude ${cap(parts.shift())}${parts.length ? ` ${parts.join(".")}` : ""}` : "Claude";
+  return parts.length ? `${cap(parts.shift())}${parts.length ? ` ${parts.join(".")}` : ""}` : "Default model";
 };
 const runTitle = (name) => {
   const m = String(name).match(/^eval-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/);
@@ -168,7 +168,7 @@ const runTitle = (name) => {
 const ago = (n) => (n == null ? null : n === 0 ? "the day of the request" : n > 0 ? `${plural(n, "day")} before the request`
   : `${plural(-n, "day")} after the request`);
 
-// Record summaries in words. A summary's own fields are what Claude saw; only their names are translated.
+// Record summaries in words. A summary's own fields are what the draft saw; only their names are translated.
 const typeOf = (ref) => String(ref || "").split("/")[0];
 const kindOf = (ref) => TYPE[typeOf(ref)]?.[0] || "Record";
 const recTitle = (rec) => rec.name || rec.type || rec.relationship || kindOf(rec.id);
@@ -176,7 +176,7 @@ const DATE_KEYS = ["date", "onset", "start", "authored", "recorded"];
 const recDateKey = (rec) => DATE_KEYS.find((k) => rec[k]);
 const recLabel = (rec) => [recTitle(rec), day(rec[recDateKey(rec)])].filter(Boolean).join(", ");
 const REF = /\b(Patient|Condition|Encounter|MedicationRequest|Procedure|Observation|DocumentReference|ServiceRequest|FamilyMemberHistory)\/[A-Za-z0-9.-]+(?: \(([^)]*)\))?/g;
-// Text from the server or from Claude, with record IDs turned into what they are.
+// Text from the server or from a draft, with record IDs turned into what they are.
 function clean(text, records = {}) {
   if (/cannot reach the FHIR server/i.test(text)) return "The patient record server was not answering.";
   return String(text ?? "").replace(REF, (m, type, inner) => {
@@ -262,7 +262,7 @@ async function api(path, body) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("Cannot reach PA-Packet. Check your connection, then try again.");
+    throw new Error("Cannot reach Chartproof. Check your connection, then try again.");
   }
   if (res.status === 401) {
     location.href = "/login";
@@ -276,9 +276,10 @@ async function api(path, body) {
 function toast(text, kind = "error") {
   const t = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status" },
     icon(kind === "error" ? "alert" : kind === "ok" ? "check-circle" : "info"), h("p", {}, text),
-    h("button", { class: "icon-btn", type: "button", "aria-label": "Dismiss", onclick: () => t.remove() }, icon("x", "icon sm")));
+    h("button", { class: "icon-btn", type: "button", "aria-label": "Dismiss", onclick: () => leave() }, icon("x", "icon sm")));
+  const leave = () => { t.classList.add("leaving"); setTimeout(() => t.remove(), 200); }; // leaves the way it came in
   document.getElementById("toasts").append(t);
-  setTimeout(() => t.remove(), kind === "error" ? 10000 : 5000);
+  setTimeout(leave, kind === "error" ? 10000 : 5000);
 }
 
 function confirmDialog({ title: heading, text, ok = "Continue", danger = false }) {
@@ -302,7 +303,7 @@ function describe(e, names = {}) {
   switch (e.action) {
     case "review_answer":
       return `${title(d.criterion)}: ${LABEL[d.status]}` +
-        (d.status !== d.claude_status ? ` (Claude said ${LABEL[d.claude_status] || "nothing"})` : "") + note;
+        (d.status !== d.claude_status ? ` (drafted as ${LABEL[d.claude_status] || "nothing"})` : "") + note;
     case "approve_packet": case "send_back_packet":
       return `Outcome: ${nice(d.outcome)}${note}` + (d.self_entered ? " · this person also entered this patient's chart" : "");
     case "agent_finished": return [d.error ? `Failed: ${clean(d.error)}` : `Draft: ${nice(d.decision)}`, runCost(d)].filter(Boolean).join(" · ");
@@ -439,12 +440,12 @@ function infoDialog(heading, ...body) {
 }
 
 const PA_NEEDED = { yes: "needed", no: "not needed", unknown: "unknown" };
-// time, tokens and API-equivalent cost of one Claude run, from the agent_finished audit entry
+// time, tokens and API-equivalent cost of one drafting run, from the agent_finished audit entry
 const runCost = (d) => [d.wait_seconds != null && `waited ${Math.round(d.wait_seconds)} s`,
   d.run_seconds != null && `ran ${Math.round(d.run_seconds)} s`,
   d.input_tokens != null && `${num(d.input_tokens)} tokens in, ${num(d.output_tokens)} out`,
   d.cost_usd != null && `$${Number(d.cost_usd).toFixed(3)} at API prices`].filter(Boolean).join(" · ");
-const draftChip = (p) => (p.queue ? chip("running", p.queue.state === "drafting" ? "Drafting" : "Waiting for Claude")
+const draftChip = (p) => (p.queue ? chip("running", p.queue.state === "drafting" ? "Drafting" : "In the queue")
   : p.draft_error ? chip("does_not_meet", "Draft failed") : chip(p.draft_decision || "no_draft"));
 const bar = (fraction, label) => {
   const fill = h("span", {});
@@ -458,10 +459,10 @@ const born = (p) => [nice(p.gender), p.birth_date && `born ${day(p.birth_date)}`
 
 async function showPackets() {
   const { packets } = await api("/api/packets");
-  document.title = "Packets · PA-Packet";
+  document.title = "Packets · Chartproof";
   const count = (...s) => packets.filter((p) => s.includes(p.status)).length;
-  const stat = (label, n, ic, tone) => h("div", { class: "card stat" }, tile(ic, tone),
-    h("div", {}, h("div", { class: "n" }, n), h("div", { class: "label" }, label)));
+  const stat = (label, n, tone = "") => h("div", { class: `card stat ${tone}` },
+    h("div", { class: "n" }, n), h("div", { class: "label" }, label));
   const newRequest = can("edit_chart") ? btnIcon("plus", "New request", { href: "#/patients", class: "primary" }) : null;
   if (!packets.length) {
     return show(pageHead({ title: "Prior-authorization packets", actions: [newRequest] }),
@@ -474,7 +475,7 @@ async function showPackets() {
     ["in_review", "In review"], ["approved", "Approved"], ["sent_back", "Sent back"]]);
   const kind = select("Kind", [["", "All packets"], ["new", "Not test cases"], ["test", "Test cases"]]);
   const service = select("Service", [["", "All services"], ...OPTIONS.services.map(([v, l]) => [v, svc(l)])]);
-  const table = tableCard(["Patient", "Service", "Requested", "Claude's draft", "Citation check", "Review"]);
+  const table = tableCard(["Patient", "Service", "Requested", "Draft", "Citation check", "Review"]);
   const render = () => {
     const q = search.value.trim().toLowerCase();
     const rows = packets.filter((p) => (!status.value || p.status === status.value)
@@ -499,9 +500,9 @@ async function showPackets() {
     pageHead({ title: "Prior-authorization packets", sub: `${plural(packets.length, "packet")}. Create new ones from a patient's chart.`,
       actions: [newRequest] }),
     h("div", { class: "stats" },
-      stat("Drafted by Claude", `${packets.length - count("no_draft")} of ${packets.length}`, "file-check"),
-      stat("Waiting for review", count("not_reviewed", "in_review"), "clock", "warn"),
-      stat("Approved", count("approved"), "check-circle", "ok"), stat("Sent back", count("sent_back"), "undo", "no")),
+      stat("Drafted", `${packets.length - count("no_draft")} of ${packets.length}`),
+      stat("Waiting for review", count("not_reviewed", "in_review"), "warn"),
+      stat("Approved", count("approved"), "ok"), stat("Sent back", count("sent_back"), "no")),
     h("div", { class: "filters", role: "search" }, h("div", { class: "input-icon" }, icon("search"), search), service, status, kind),
     table);
 }
@@ -531,11 +532,11 @@ function reviewBlock(c, answer, reviewed, ctx) {
     ctx.locked ? null : h("button", { class: "btn link small", type: "button", onclick: showForm }, "Change"));
   function showForm() {
     const current = reviewed?.status ?? answer.status;
-    const note = h("textarea", { id: `note-${c.id}`, rows: 3, placeholder: "Required if you change Claude's answer." });
+    const note = h("textarea", { id: `note-${c.id}`, rows: 3, placeholder: "Required if you change the drafted answer." });
     note.value = reviewed?.note || "";
     const err = h("div", { class: "alert error", role: "alert", hidden: true });
     const save = h("button", { class: "btn primary", type: "submit" }, "Confirm");
-    const label = () => (form.querySelector("input:checked")?.value === answer.status ? "Confirm Claude's answer" : "Save my answer");
+    const label = () => (form.querySelector("input:checked")?.value === answer.status ? "Confirm the drafted answer" : "Save my answer");
     const form = h("form", {
       onchange: () => { save.textContent = label(); },
       onsubmit: async (e) => {
@@ -565,14 +566,14 @@ function reviewBlock(c, answer, reviewed, ctx) {
 }
 
 function criterionCard(c, i, ctx) {
-  const answer = ctx.draft.answers[c.id] || { status: null, citations: [], reason: "", problems: ["Claude gave no answer"] };
+  const answer = ctx.draft.answers[c.id] || { status: null, citations: [], reason: "", problems: ["No answer was drafted"] };
   const reviewed = ctx.review.answers[c.id];
   return h("section", { class: "card criterion", "aria-labelledby": `q-${c.id}` },
     h("div", { class: "criterion-head" },
       h("div", {}, h("span", { class: "eyebrow" }, `${i + 1} · ${title(c.id)}`), h("h2", { id: `q-${c.id}` }, c.question)),
       reviewed ? chip(reviewed.status) : chip("not_reviewed", "To review")),
-    h("div", { class: "claude" },
-      h("div", { class: "claude-head" }, h("span", { class: "who" }, "Claude's answer"), chip(answer.status)),
+    h("div", { class: "drafted" },
+      h("div", { class: "drafted-head" }, h("span", { class: "who" }, "Drafted answer"), chip(answer.status)),
       answer.reason ? h("p", {}, ctx.clean(answer.reason)) : null,
       answer.problems.length ? notice("warn", "Citation check failed", `${answer.problems.map(ctx.clean).join("; ")}. ` +
         "This answer counts as insufficient until you review it.") : null,
@@ -627,14 +628,14 @@ function decisionSection(ctx) {
 function draftButton(d, primary) {
   if (!can("draft") || d.removed) return null;
   const notNeeded = d.coverage?.pa_needed === "no";
-  const label = d.queue ? (d.queue.state === "drafting" ? "Drafting" : "Waiting for Claude") : notNeeded ? "Draft anyway" : d.draft ? "Ask Claude to redraft" : "Ask Claude to draft";
+  const label = d.queue ? (d.queue.state === "drafting" ? "Drafting" : "In the queue") : notNeeded ? "Draft anyway" : d.draft ? "Redraft" : "Draft this packet";
   return btnIcon(d.draft ? "refresh" : "play", label, {
     class: primary && !notNeeded ? "primary" : "small", disabled: !!d.queue,
     onclick: async (e) => {
       const button = e.currentTarget;
-      const ok = await confirmDialog({ title: notNeeded ? "Draft a packet that is not needed?" : d.draft ? "Ask Claude to redraft?" : "Ask Claude to draft?", ok: "Ask Claude",
+      const ok = await confirmDialog({ title: notNeeded ? "Draft a packet that is not needed?" : d.draft ? "Redraft this packet?" : "Draft this packet?", ok: d.draft ? "Redraft" : "Draft",
         text: (notNeeded ? `The coverage check says no prior authorization is needed: ${d.coverage.why} Draft only if you know the insurer needs one. ` : "") +
-          "Claude drafts this packet on your Claude plan: about half a minute once it starts. Reviews of an older draft stay in the activity log." });
+          "Chartproof drafts this packet in about half a minute once it starts. Reviews of an older draft stay in the activity log." });
       if (!ok) return;
       button.disabled = true;
       try { await api(`/api/packets/${d.id}/run`, notNeeded ? { anyway: true } : {}); await showPacket(d.id); } catch (x) { toast(x.message); button.disabled = false; }
@@ -670,7 +671,7 @@ function recordsBrowser(id) {
     } catch (x) { out.replaceChildren(notice("error", null, x.message)); }
   };
   return h("details", { class: "card records-browser spaced", ontoggle: (e) => { if (e.currentTarget.open && !out.childNodes.length) load(); } },
-    h("summary", {}, tile("search"), h("span", { class: "evidence-main" }, h("strong", {}, "All records Claude could see"),
+    h("summary", {}, tile("search"), h("span", { class: "evidence-main" }, h("strong", {}, "All records the draft could see"),
       h("span", { class: "muted small" }, "Check any answer yourself")), icon("chevron-down", "icon chev")),
     h("form", { class: "filters", onsubmit: load }, type, h("div", { class: "input-icon" }, icon("search"), contains),
       h("button", { class: "btn", type: "submit" }, "Show")), out);
@@ -695,14 +696,14 @@ function testCaseCard(d) {
       }
       formDialog({
         title: tc ? "Change the test-case labels" : "Make this packet a test case", wide: true,
-        intro: "Give the correct answer to each question and the records that show it. The evaluation scores Claude against these labels. The patient's chart is locked while the test case exists.",
+        intro: "Give the correct answer to each question and the records that show it. The evaluation scores the drafts against these labels. The patient's chart is locked while the test case exists.",
         fields: [{ name: "summary", label: "What this case tests (one line)", required: true },
           ...crit.flatMap((c, i) => [
             { name: `${c.id}__head`, kind: "section", label: `${i + 1}. ${c.question}` },
             { name: `${c.id}__status`, label: ["Correct answer", h("span", { class: "visually-hidden" }, ` to question ${i + 1}`)], kind: "select", required: true,
               options: [["", "Choose"], ["met", "Met"], ["not_met", "Not met"], ["insufficient", "Insufficient"]] },
             { name: `${c.id}__cites`, label: ["Records that show it", h("span", { class: "visually-hidden" }, ` for question ${i + 1}`)], kind: "checklist",
-              options, suggested: d.draft?.answers?.[c.id]?.citations || [], help: "Needed when the answer is met or not met. Claude's citations are listed first." }])],
+              options, suggested: d.draft?.answers?.[c.id]?.citations || [], help: "Needed when the answer is met or not met. The draft's citations are listed first." }])],
         values: Object.fromEntries([["summary", tc?.summary || ""], ...crit.flatMap((c) => [
           [`${c.id}__status`, tc?.expected[c.id]?.status || d.review.answers[c.id]?.status || ""],
           [`${c.id}__cites`, tc?.expected[c.id]?.citations || d.draft?.answers?.[c.id]?.citations || []]])]),
@@ -732,8 +733,8 @@ function testCaseCard(d) {
           cites.length ? h("div", { class: "muted small" }, cites.map(labelOf).join("; ")) : null);
       })),
       h("p", { class: "muted small" }, tc.source === "app" ? `Labelled by ${tc.labeled_by} · ${when(tc.labeled_at)}` : "A built-in test case. It cannot be changed here.")]
-      : h("p", { class: "muted small" }, "Not a test case. A test case lets the evaluation score Claude on this packet."),
-    canLabel && policyMoved ? h("p", { class: "muted small" }, "Ask Claude to redraft under the current policy before labelling.") : null,
+      : h("p", { class: "muted small" }, "Not a test case. A test case lets the evaluation score the drafts on this packet."),
+    canLabel && policyMoved ? h("p", { class: "muted small" }, "Redraft under the current policy before labelling.") : null,
     canLabel && !policyMoved ? h("div", { class: "toolbar spaced" },
       btnIcon("beaker", tc ? "Change labels" : "Make this a test case", { class: "small", onclick: label }),
       tc ? btnIcon("trash", "Remove", { class: "small danger", onclick: remove }) : null) : null);
@@ -755,7 +756,7 @@ function packetSide(d) {
         : `Version ${d.policy.version}. Version ${d.current_policy_version} is now in force.`]]),
     h("a", { href: `#/policy/${d.policy.cpt}/${d.policy.version}`, class: "side-link" }, "Read the rules", icon("arrow-right", "icon sm"))),
     testCaseCard(d),
-    h("section", { class: "card" }, h("h2", {}, "Claude's draft"),
+    h("section", { class: "card" }, h("h2", {}, "Draft"),
       draft && !draft.error ? facts([["By", modelName(draft.model)], ["Created", when(draft.created)],
         ["Took", draft.seconds != null ? `${Math.round(draft.seconds)} seconds${draft.turns ? `, ${plural(draft.turns, "step")}` : ""}` : null],
         ["Tokens", draft.usage ? `${num(draft.usage.input_tokens)} in, ${num(draft.usage.output_tokens)} out` : null],
@@ -786,24 +787,24 @@ async function showPacket(id, opened = false) {
   const d = await api(`/api/packets/${encodeURIComponent(id)}${opened ? "?opened=1" : ""}`);
   if (location.hash !== `#/packet/${id}`) return;
   const patient = d.patient.name || "Unnamed patient";
-  document.title = `${patient} · ${svc(d.request.name)} · PA-Packet`;
+  document.title = `${patient} · ${svc(d.request.name)} · Chartproof`;
   const ctx = { id, draft: d.draft, review: d.review, records: d.records, stale: d.stale,
     locked: !!d.review.decision || d.removed, clean: (t) => clean(t, d.records) };
   const main = h("div", {});
   if (d.removed) main.append(notice("error", "This request was removed from the chart", "It was marked as entered in error."));
   if (d.queue) {
     main.append(h("div", { class: "alert info", role: "status" }, h("span", { class: "spinner" }),
-      h("div", {}, d.queue.state === "drafting" ? "Claude is drafting this packet. This page updates by itself."
-        : `Waiting for Claude: ${plural(d.queue.ahead, "packet")} ahead. This page updates by itself.`)));
+      h("div", {}, d.queue.state === "drafting" ? "Chartproof is drafting this packet. This page updates by itself."
+        : `In the drafting queue: ${plural(d.queue.ahead, "packet")} ahead. This page updates by itself.`)));
   }
-  if (d.stale && !d.review.decision) main.append(notice("warn", clean(d.stale), "Ask Claude to redraft before approving."));
+  if (d.stale && !d.review.decision) main.append(notice("warn", clean(d.stale), "Redraft before approving."));
   if (d.coverage?.pa_needed === "no" && !d.draft) main.append(notice("info", "No prior authorization needed", d.coverage.why));
   if (!d.draft) {
-    main.append(emptyState("file-text", "Claude has not drafted this packet yet",
-      "Claude reads the chart, answers every question in the coverage policy and cites the records behind each answer.", draftButton(d, true)));
+    main.append(emptyState("file-text", "This packet has not been drafted yet",
+      "Chartproof reads the chart, answers every question in the coverage policy and cites the records behind each answer.", draftButton(d, true)));
   } else if (d.draft.error) {
-    main.append(h("div", { class: "card" }, notice("error", "Claude's draft failed", clean(d.draft.error)),
-      d.draft.reply ? h("details", { class: "more" }, h("summary", {}, "Show Claude's reply"), h("p", { class: "note-text" }, clean(d.draft.reply))) : null,
+    main.append(h("div", { class: "card" }, notice("error", "The draft failed", clean(d.draft.error)),
+      d.draft.reply ? h("details", { class: "more" }, h("summary", {}, "Show the model's reply"), h("p", { class: "note-text" }, clean(d.draft.reply))) : null,
       h("div", { class: "spaced" }, draftButton(d, true))));
   } else {
     main.append(...d.policy.criteria.map((c, i) => criterionCard(c, i, ctx)), decisionSection(ctx));
@@ -812,7 +813,7 @@ async function showPacket(id, opened = false) {
   show(
     pageHead({ back: ["#/", "Packets"], title: patient,
       sub: [h("span", {}, `${svc(d.request.name)} · requested ${day(d.request.request_date)}`),
-        d.draft?.decision ? h("span", { class: "toolbar" }, h("span", { class: "small" }, "Claude's draft:"), chip(d.draft.decision)) : null,
+        d.draft?.decision ? h("span", { class: "toolbar" }, h("span", { class: "small" }, "Draft:"), chip(d.draft.decision)) : null,
         d.test_case ? h("span", { class: "chip none" }, icon("beaker"), "Test case") : null],
       actions: [d.draft?.answers ? btnIcon("download", "Export as FHIR", { href: `/api/packets/${encodeURIComponent(id)}/questionnaire-response`,
         download: `packet-${id}.json`, title: "A FHIR QuestionnaireResponse (Da Vinci DTR shape), for a payer or EHR" }) : null,
@@ -828,7 +829,7 @@ const KIND = { "test case": ["lock", "Test case, locked"], sample: ["users", "Sa
 const kindChip = (kind) => h("span", { class: "chip none" }, icon(KIND[kind]?.[0] || "user"), KIND[kind]?.[1] || nice(kind));
 
 async function showPatients() {
-  document.title = "Patients · PA-Packet";
+  document.title = "Patients · Chartproof";
   const search = h("input", { type: "search", placeholder: "Search by name", "aria-label": "Search by name" });
   const table = tableCard(["Name", "Sex", "Born", "Source"]);
   const load = async (e) => {
@@ -936,7 +937,7 @@ async function showPatient(pid) {
   const p = c.patient;
   const name = p.name || "Unnamed patient";
   const editable = can("edit_chart") && !p.locked;
-  document.title = `${name} · PA-Packet`;
+  document.title = `${name} · Chartproof`;
   const refresh = () => showPatient(pid);
   const post = (path, body) => api(`/api/patients/${encodeURIComponent(pid)}${path}`, body);
   const newRequest = () => formDialog({
@@ -951,7 +952,7 @@ async function showPatient(pid) {
   });
   const removeDialog = (what, path) => formDialog({
     title: `Remove ${what}`, submit: "Mark as entered in error",
-    intro: "The record stays in the chart's history, marked as a mistake, and Claude no longer sees it.",
+    intro: "The record stays in the chart's history, marked as a mistake, and drafts no longer see it.",
     fields: [{ name: "reason", label: "Why is this a mistake?", required: true }],
     onSubmit: async (v) => { await post(path, v); toast("Marked as entered in error.", "ok"); await refresh(); } });
   const row = (sec, r) => h("li", { class: `rec-row${r.removed ? " removed" : ""}` },
@@ -1006,10 +1007,10 @@ const ruleText = (expr) => String(expr || "").replace(/\b([a-z0-9_]+) is met\b/g
 
 async function showPolicies() {
   const { policies } = await api("/api/policies");
-  document.title = "Coverage policies · PA-Packet";
+  document.title = "Coverage policies · Chartproof";
   const fromText = () => formDialog({
-    title: "Draft rules from policy text", submit: "Ask Claude to draft", busy: "Claude is reading the text (about a minute)", wide: true,
-    intro: "Paste the section of a real insurer policy or clinical guideline for one service. Claude turns only that text into a checklist, and every rule must quote the sentence it comes from. Nothing is saved until you save it as a draft, and an admin must approve it before Claude uses it. This uses your Claude plan.",
+    title: "Draft rules from policy text", submit: "Draft rules", busy: "Reading the text (about a minute)", wide: true,
+    intro: "Paste the section of a real insurer policy or clinical guideline for one service. Chartproof turns only that text into a checklist, and every rule must quote the sentence it comes from. Nothing is saved until you save it as a draft, and an admin must approve it before drafts use it.",
     fields: [
       { name: "source_name", label: "Source: insurer or publisher, document, version or date", required: true },
       { name: "source_url", label: "Link to the source", kind: "url", required: true },
@@ -1028,7 +1029,7 @@ async function showPolicies() {
       h("td", { class: "num" }, p.versions.length));
   }), "No coverage policies yet.");
   show(
-    pageHead({ title: "Coverage policies", sub: "The rules Claude answers for each service. Claude only uses an approved version. Every change is a new version, and each packet keeps the version it was judged under.",
+    pageHead({ title: "Coverage policies", sub: "The rules each draft answers, by service. Only an approved version is used. Every change is a new version, and each packet keeps the version it was judged under.",
       actions: can("edit_policy") ? [btnIcon("file-text", "Draft from policy text", { onclick: fromText }),
         btnIcon("plus", "New service", { href: "#/policy-edit/new", class: "primary" })] : [] }),
     table);
@@ -1041,7 +1042,7 @@ async function showPolicy(cpt, version) {
   const v = await api(`/api/policies/${encodeURIComponent(cpt)}/${version}`);
   if (location.hash !== `#/policy/${cpt}/${version}`) return;
   const p = v.policy;
-  document.title = `${svc(p.service)}, version ${version} · PA-Packet`;
+  document.title = `${svc(p.service)}, version ${version} · Chartproof`;
   const draft = v.versions.find((x) => x.status === "draft");
   const act = async (path, question, ok, danger) => {
     if (!await confirmDialog({ title: ok, text: question, ok, danger })) return;
@@ -1058,9 +1059,9 @@ async function showPolicy(cpt, version) {
         isDraft && can("edit_policy") ? btnIcon("trash", "Discard", { class: "danger", onclick: () => act("discard",
           "The draft stays in the version history.", "Discard draft", true) }) : null,
         isDraft && can("approve_policy") ? btnIcon("check", "Approve", { class: "primary", onclick: () => act("approve",
-          "Claude will use this version for every new draft of this service. Packets drafted under an older version must be redrafted before they can be approved.", "Approve version") }) : null,
+          "Every new draft of this service will use this version. Packets drafted under an older version must be redrafted before they can be approved.", "Approve version") }) : null,
         !draft && can("edit_policy") && v.status !== "discarded" ? btnIcon("plus", "Start a new version", { href: `#/policy-edit/${cpt}/${version}` }) : null] }),
-    isDraft ? notice("warn", "This is a draft", "Claude does not use it until an admin approves it.") : null,
+    isDraft ? notice("warn", "This is a draft", "Drafts do not use it until an admin approves it.") : null,
     !isDraft && draft ? notice("info", null, "Version ", h("a", { href: `#/policy/${cpt}/${draft.version}` }, String(draft.version)), " is a draft waiting for approval.") : null,
     h("div", { class: "case-layout" },
       h("div", {},
@@ -1089,7 +1090,7 @@ async function showPolicyEditor(cpt, from) {
     PENDING_POLICY = null;
     pol = pending?.policy || { sources: [{}], criteria: [{}] };
     quotes = pending?.quotes || null;
-    heading = pending ? "Check the rules Claude drafted" : "New service";
+    heading = pending ? "Check the drafted rules" : "New service";
   } else {
     const p = (await api("/api/policies")).policies.find((x) => x.cpt === cpt);
     if (!p) throw new Error("There is no such policy.");
@@ -1101,7 +1102,7 @@ async function showPolicyEditor(cpt, from) {
     heading = from ? `New version of ${svc(pol.service)}` : `Edit draft version ${p.draft}`;
   }
   const arr = (x) => (Array.isArray(x) ? x : []);
-  document.title = `${heading} · PA-Packet`;
+  document.title = `${heading} · Chartproof`;
   let n = 0;
   const control = (tag, value, attrs = {}) => {
     const el = h(tag, { id: `pe-${n++}`, ...(tag === "input" ? { type: "text" } : { rows: 3 }), ...attrs });
@@ -1184,7 +1185,7 @@ async function showPolicyEditor(cpt, from) {
         base = ex ? ex.latest : null; // a known procedure code: this becomes its next version
       }
       const r = await api("/api/policies", { policy, base_version: base });
-      toast("Draft saved. An admin must approve it before Claude uses it.", "ok");
+      toast("Draft saved. An admin must approve it before drafts use it.", "ok");
       location.hash = `#/policy/${r.cpt}/${r.version}`;
     } catch (x) {
       err.replaceChildren(icon("alert"), h("div", {}, x.message));
@@ -1207,9 +1208,9 @@ async function showPolicyEditor(cpt, from) {
     field("Approve when", ruleEl, "Short names with “is met”, joined by AND and OR, with brackets. Example: xray is met AND (exam_findings is met OR conservative_care is met)")),
   err,
   h("div", { class: "toolbar spaced" }, save, h("a", { class: "btn", href: "#/policies" }, "Cancel")),
-  h("p", { class: "muted small spaced" }, "Saving makes a draft. Claude does not use it until an admin approves it."));
+  h("p", { class: "muted small spaced" }, "Saving makes a draft. Drafts do not use it until an admin approves it."));
   show(pageHead({ back: ["#/policies", "Coverage policies"], title: heading,
-    sub: quotes ? "Claude drafted these rules from the text you pasted. Read every rule against the source and correct it before saving." : null }),
+    sub: quotes ? "These rules were drafted from the text you pasted. Read every rule against the source and correct it before saving." : null }),
   form);
 }
 
@@ -1228,7 +1229,7 @@ async function showEval() {
   clearTimeout(pollTimer);
   const { runs, running, cases } = await api("/api/eval");
   if (location.hash !== "#/eval") return;
-  document.title = "Evaluation · PA-Packet";
+  document.title = "Evaluation · Chartproof";
   const caseById = Object.fromEntries(cases.map((c) => [c.id, c]));
   const appCases = cases.filter((c) => c.source === "app");
   const fileCases = cases.filter((c) => c.source === "file");
@@ -1239,7 +1240,7 @@ async function showEval() {
     const button = e.currentTarget;
     const n = { all: cases.length, app: appCases.length, file: fileCases.length }[which.value];
     if (!await confirmDialog({ title: "Start an evaluation run?", ok: "Start run",
-      text: `Claude answers ${plural(n, "test case")}, two at a time, on your Claude plan: about ${plural(Math.max(1, Math.round(n * 0.4)), "minute")}. Drafts made from a packet's own page are kept.` })) return;
+      text: `Chartproof drafts ${plural(n, "test case")}, two at a time: about ${plural(Math.max(1, Math.round(n * 0.4)), "minute")}. Drafts made from a packet's own page are kept.` })) return;
     button.disabled = true;
     try { await api("/api/eval/start", { cases: which.value }); } catch (x) { toast(x.message); }
     await showEval();
@@ -1252,7 +1253,7 @@ async function showEval() {
       running.stopping ? h("p", { class: "muted small" }, "Stopping: cases already started will finish, then the run is scored.")
         : can("run_eval") ? btnIcon("x", "Stop", { class: "small danger", onclick: stop }) : null)
     : can("run_eval") ? h("section", { class: "card" }, h("h2", {}, "Run the evaluation"),
-      h("p", { class: "muted" }, "Claude answers each test case as it would a real packet, and every answer is scored against the hand labels: right when the answer matches and it cites a labelled record, with no citation problems."),
+      h("p", { class: "muted" }, "Each test case is drafted as a real packet would be, and every answer is scored against the hand labels: right when the answer matches and it cites a labelled record, with no citation problems."),
       h("div", { class: "filters" }, which, btnIcon("play", "Start run", { class: "primary", onclick: start }))) : null;
 
   const mistakes = h("div", {});
@@ -1260,7 +1261,7 @@ async function showEval() {
   const showMistakes = (run) => mistakes.replaceChildren(
     h("h2", { class: "section-title" }, `Wrong answers in ${runTitle(run.run).toLowerCase().startsWith("run") ? "this run" : runTitle(run.run)}`,
       h("span", { class: "count" }, `· ${run.wrong.length}`)),
-    run.wrong.length ? tableCard(["Test case", "Question", "Hand label", "Claude"], run.wrong.map((w) => h("tr", {},
+    run.wrong.length ? tableCard(["Test case", "Question", "Hand label", "Draft"], run.wrong.map((w) => h("tr", {},
       h("td", {}, h("a", { href: `#/packet/${w.request ? w.request.split("/")[1] : `${w.case}-mri`}`, class: "row-title" }, caseById[w.case]?.summary || "Test case")),
       h("td", {}, title(w.criterion)),
       h("td", {}, chip(w.expected.status), h("span", { class: "sub" }, cites(w.expected.citations.length))),
@@ -1270,7 +1271,7 @@ async function showEval() {
         w.got.reason ? h("span", { class: "sub" }, clean(w.got.reason)) : null]))))
       : h("p", { class: "muted" }, "None: every scored answer was right."));
   show(
-    pageHead({ title: "Evaluation", sub: "Claude's answers scored against hand-labelled test cases. Mark any packet as a test case from its page." }),
+    pageHead({ title: "Evaluation", sub: "Drafted answers scored against hand-labelled test cases. Mark any packet as a test case from its page." }),
     runner,
     h("h2", { class: "section-title" }, "Runs", h("span", { class: "count" }, `· ${runs.length}`)),
     runs.length ? h("div", { class: "runs" }, runs.map((r) => h("section", { class: "card" },
@@ -1278,11 +1279,11 @@ async function showEval() {
       h("p", { class: "muted small" }, `${modelName(r.model)} · saved ${when(r.saved)}`),
       h("div", { class: "big" }, pct(r.answers.accuracy)),
       h("p", { class: "small" }, `${r.answers.correct} of ${r.answers.total} answers right · decisions ${r.decisions.correct} of ${r.decisions.total} (${pct(r.decisions.accuracy)})`),
-      r.usage ? h("p", { class: "muted small" }, `Claude's time ${plural(Math.round(r.usage.seconds / 60), "minute")} in all · ` +
+      r.usage ? h("p", { class: "muted small" }, `Drafting time ${plural(Math.round(r.usage.seconds / 60), "minute")} in all · ` +
         `${num(r.usage.input_tokens)} tokens in, ${num(r.usage.output_tokens)} out` +
         (r.usage.cost_usd != null ? ` · $${Number(r.usage.cost_usd).toFixed(2)} at API prices` : "")) : null,
       h("p", { class: "muted small" }, `Answers with citation problems: ${r.answers_with_citation_problems}` +
-        ((r.failed || []).length ? ` · Claude failed on ${plural(r.failed.length, "case")}` : "") +
+        ((r.failed || []).length ? ` · drafting failed on ${plural(r.failed.length, "case")}` : "") +
         ((r.not_run || []).length ? ` · ${plural(r.not_run.length, "case")} not reached` : "") +
         ((r.failed || []).length + (r.not_run || []).length ? " (counted wrong; start the run again to finish it)" : "") +
         ((r.not_scored || []).length ? ` · ${plural(r.not_scored.length, "case")} not scored (scored before failures counted)` : "")),
@@ -1290,7 +1291,7 @@ async function showEval() {
         h("span", { class: "num muted" }, `${t.correct} of ${t.total}`), bar(t.accuracy, title(c)))),
       h("button", { class: "btn small spaced", type: "button", onclick: () => { showMistakes(r); mistakes.querySelector("h2").scrollIntoView({ behavior: "smooth", block: "start" }); } },
         "Show wrong answers"))))
-      : emptyState("chart", "No runs yet", "Start a run to see how often Claude's answers match the hand labels."),
+      : emptyState("chart", "No runs yet", "Start a run to see how often the drafted answers match the hand labels."),
     mistakes,
     h("h2", { class: "section-title" }, "Test cases made in the app", h("span", { class: "count" }, `· ${appCases.length}`)),
     appCases.length ? casesTable(appCases) : h("p", { class: "muted" }, "None yet. Open a packet and choose “Make this a test case”."),
@@ -1336,19 +1337,19 @@ async function showPrint(id) {
         h("section", {}, h("h2", {}, "Request"), facts([["Service", svc(d.request.name)], ["Request date", day(d.request.request_date)],
           ["Order", nice(d.request.status)], ["Policy", `${svc(d.policy.service)}, version ${d.policy.version}`],
           ["Outcome", outcome ? nice(outcome) : "No draft yet"]]))),
-      d.stale && !dec ? notice("warn", clean(d.stale), "Ask Claude to redraft before approving.") : null,
-      !d.draft || d.draft.error ? h("p", {}, "Claude has not drafted this packet yet.") : [
+      d.stale && !dec ? notice("warn", clean(d.stale), "Redraft before approving.") : null,
+      !d.draft || d.draft.error ? h("p", {}, "This packet has not been drafted yet.") : [
         h("h2", {}, "Answers"),
         h("table", { class: "print-table" }, h("thead", {}, h("tr", {}, ["Question", "Answer", "Reviewed by", "Evidence"].map((t) => h("th", { scope: "col" }, t)))),
           h("tbody", {}, d.policy.criteria.map((c) => h("tr", {}, h("td", {}, c.question),
             h("td", {}, chip(final(c)?.status || answers[c.id]?.status), final(c) && final(c).status !== answers[c.id]?.status
-              ? h("div", { class: "small muted" }, `Claude said ${LABEL[answers[c.id]?.status] || "nothing"}`) : null),
+              ? h("div", { class: "small muted" }, `Drafted as ${LABEL[answers[c.id]?.status] || "nothing"}`) : null),
             h("td", { class: "small" }, final(c) ? `${final(c).by} · ${when(final(c).at)}` : "Not reviewed"),
             h("td", { class: "small" }, (answers[c.id]?.citations || []).map(label).join("; ") || "–"))))),
         d.policy.criteria.map((c, i) => h("section", { class: "print-crit" },
           h("h3", {}, `${i + 1}. ${c.question}`),
           h("p", {}, "Answer: ", chip(final(c)?.status || answers[c.id]?.status), final(c)?.note ? ` · reviewer's note: “${final(c).note}”` : ""),
-          answers[c.id]?.reason ? h("p", { class: "small" }, h("strong", {}, "Claude's reason: "), cleanText(answers[c.id].reason)) : null,
+          answers[c.id]?.reason ? h("p", { class: "small" }, h("strong", {}, "Reason given: "), cleanText(answers[c.id].reason)) : null,
           (answers[c.id]?.problems || []).length ? notice("error", "Citation check failed", answers[c.id].problems.map(cleanText).join("; ")) : null,
           (answers[c.id]?.citations || []).map((ref) => printRecord(d.records[ref] || { id: ref, missing: "it was not loaded" })))),
       ],
@@ -1358,7 +1359,7 @@ async function showPrint(id) {
       h("h2", {}, "Activity"),
       h("ol", { class: "print-audit small" }, [...d.audit].reverse().map((e) => h("li", {}, `${when(e.at)} · ${e.username || "System"} · ${ACTION[e.action] || nice(e.action)}`,
         describe(e, names) ? ` · ${describe(e, names)}` : ""))),
-      h("p", { class: "muted small spaced" }, `Printed by ${ME.username} on ${when(new Date().toISOString())} from PA-Packet. ` +
+      h("p", { class: "muted small spaced" }, `Printed by ${ME.username} on ${when(new Date().toISOString())} from Chartproof. ` +
         `Sources of the policy: ${d.policy.sources.map((src) => src.name).join("; ")}. This demo does not send anything to an insurer.`)));
 }
 
@@ -1366,7 +1367,7 @@ async function showPrint(id) {
 
 async function showAudit() {
   const { events, packets = {}, patients = {} } = await api("/api/audit");
-  document.title = "Activity log · PA-Packet";
+  document.title = "Activity log · Chartproof";
   const search = h("input", { type: "search", placeholder: "Search people, actions and details", "aria-label": "Search the log" });
   const about = (e) => {
     const d = e.detail || {};
@@ -1394,7 +1395,7 @@ async function showAudit() {
   search.addEventListener("input", render);
   render();
   show(
-    pageHead({ title: "Activity log", sub: "Every sign-in, chart change, Claude run, review and decision, newest first. The log cannot be edited or deleted." }),
+    pageHead({ title: "Activity log", sub: "Every sign-in, chart change, draft, review and decision, newest first. The log cannot be edited or deleted." }),
     h("div", { class: "filters", role: "search" }, h("div", { class: "input-icon" }, icon("search"), search),
       h("span", { class: "muted small" }, events.length >= 1000 ? "Showing the newest 1,000 entries." : plural(events.length, "entry", "entries"))),
     table);
@@ -1454,7 +1455,7 @@ function testSystemDialog() {
 
 async function showBackups() {
   const d = await api("/api/backups");
-  document.title = "Backups · PA-Packet";
+  document.title = "Backups · Chartproof";
   const newest = d.backups[0];
   const failed = d.last_failure && (!newest || d.last_failure.at > newest.created);
   const size = (n) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
@@ -1466,7 +1467,7 @@ async function showBackups() {
     await showBackups();
   } });
   show(pageHead({ title: "Backups", sub: "Everything the app keeps, in one file: patient records, accounts and the activity log, policies, " +
-      `test cases, Claude's drafts and evaluation runs. The app makes one a day while it runs; the newest ${d.keep} are kept.`, actions: [now] }),
+      `test cases, drafts and evaluation runs. The app makes one a day while it runs; the newest ${d.keep} are kept.`, actions: [now] }),
     failed ? notice("error", `The last automatic backup failed (${when(d.last_failure.at)})`, `${clean(d.last_failure.error)} It is tried again every hour.`) : null,
     !newest ? notice("warn", "There is no backup yet", "Make one now.") : null,
     tableCard(["Made", "By", "Records", "Size"], d.backups.map((b, i) => h("tr", {},
@@ -1474,7 +1475,7 @@ async function showBackups() {
       h("td", {}, nice(b.by)), h("td", { class: "num" }, num(b.total_records)), h("td", { class: "num" }, size(b.size)))), "No backups yet."),
     h("div", { class: "card spaced" }, h("h2", {}, "Restoring a backup"),
       h("p", {}, "A restore puts every record and file back as they were when the backup was made. It runs on the server while the app is stopped, " +
-        "and it first backs up what is there now, so a restore can itself be undone. Whoever runs the server does it; the steps are in the operations guide that comes with PA-Packet."),
+        "and it first backs up what is there now, so a restore can itself be undone. Whoever runs the server does it; the steps are in the operations guide that comes with Chartproof."),
       h("p", { class: "muted small" }, "Backups are kept on the server's own disk, so they do not survive that disk failing. Copy them somewhere else regularly.")));
 }
 
@@ -1484,7 +1485,7 @@ const initials = (name) => String(name || "?").replace(/[^A-Za-z0-9]/g, "").slic
 
 async function showUsers() {
   const { users } = await api("/api/users");
-  document.title = "Users · PA-Packet";
+  document.title = "Users · Chartproof";
   const roleOptions = [["admin", "Admin"], ["staff", "Staff"], ["reviewer", "Reviewer"], ["viewer", "Viewer"]];
   const tempShown = (heading, name, temp) => infoDialog(heading,
     h("p", {}, `Give this temporary password to ${name}. They must choose a new one when they first sign in. It is not shown again.`),
@@ -1535,7 +1536,7 @@ async function showUsers() {
 }
 
 function showAccount() {
-  document.title = "My account · PA-Packet";
+  document.title = "My account · Chartproof";
   const current = h("input", { id: "pw-current", type: "password", autocomplete: "current-password" });
   const next = h("input", { id: "pw-new", type: "password", autocomplete: "new-password", "aria-describedby": "pw-help" });
   const again = h("input", { id: "pw-again", type: "password", autocomplete: "new-password" });
@@ -1568,10 +1569,10 @@ function showAccount() {
 
 function twoStepCard() {
   const confirmSetup = (r) => formDialog({
-    title: "Add PA-Packet to your authenticator app", submit: "Turn on",
+    title: "Add Chartproof to your authenticator app", submit: "Turn on",
     intro: ["In the app, add an account with a setup key and enter this key:",
       h("span", { class: "setup-key" }, r.secret.match(/.{1,4}/g).join(" ")),
-      `Account: PA-Packet (${ME.username}), time-based. Then type the 6-digit code the app shows. On a computer that has an authenticator app, `,
+      `Account: Chartproof (${ME.username}), time-based. Then type the 6-digit code the app shows. On a computer that has an authenticator app, `,
       h("a", { href: r.uri }, "this link"), " may add it for you."],
     fields: [{ name: "code", label: "6-digit code", required: true, autocomplete: "one-time-code", inputmode: "numeric" }],
     onSubmit: async (v) => {
@@ -1605,7 +1606,7 @@ function twoStepCard() {
 }
 
 function notFound() {
-  document.title = "Page not found · PA-Packet";
+  document.title = "Page not found · Chartproof";
   show(h("h1", { class: "visually-hidden", tabindex: -1 }, "Page not found"),
     emptyState("help", "Page not found", "There is no page at this address, or your role cannot open it.",
       btnIcon("arrow-right", "Go to the packets", { href: "#/", class: "primary" })));
@@ -1618,7 +1619,6 @@ function setNav(open, focus) {
   document.body.classList.toggle("nav-open", open);
   menuButton.setAttribute("aria-expanded", String(open));
   menuButton.setAttribute("aria-label", open ? "Close menu" : "Open menu");
-  document.getElementById("scrim").hidden = !open;
   if (open) document.querySelector(".app-nav a:not([hidden])")?.focus();
   else if (focus) menuButton.focus();
 }
@@ -1680,8 +1680,8 @@ document.getElementById("signout").addEventListener("click", async () => {
     ME = await api("/api/me");
     if (!gated()) OPTIONS = await api("/api/options");
   } catch (x) {
-    show(h("h1", { class: "visually-hidden" }, "PA-Packet could not start"),
-      emptyState("alert", "PA-Packet could not start", x.message, btnIcon("refresh", "Try again", { class: "primary", onclick: () => location.reload() })));
+    show(h("h1", { class: "visually-hidden" }, "Chartproof could not start"),
+      emptyState("alert", "Chartproof could not start", x.message, btnIcon("refresh", "Try again", { class: "primary", onclick: () => location.reload() })));
     return;
   }
   document.getElementById("who-name").textContent = ME.username;

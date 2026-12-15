@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0e7490">
-  <meta name="description" content="PA-Packet drafts prior-authorization packets with Claude, links every answer to the record behind it, and leaves the decision to a person. A research demo with synthetic patients.">
-  <title>PA-Packet · Prior-authorization packets with the evidence attached</title>
-  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Chartproof drafts prior-authorization packets for lumbar spine and knee MRI, links every answer to the record behind it, and leaves the decision to a person. A research demo with synthetic patients.">
+  <title>Chartproof · Prior authorization, with the evidence attached</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="landing">
@@ -15,15 +15,16 @@
   <header class="site-header">
     <div class="wrap">
       <a class="brand" href="/">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        PA-Packet
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Chartproof
       </a>
       <nav aria-label="Main">
+        <a href="#why">Why it matters</a>
         <a href="#how">How it works</a>
-        <a href="#features">Features</a>
-        <a href="#safeguards">Safeguards</a>
+        <a href="#criteria">Criteria</a>
+        <a href="#results">Results</a>
         <a href="#faq">Questions</a>
-        <a class="btn primary" href="/login">Sign in</a>
+        <a class="btn primary small" href="/login">Sign in</a>
       </nav>
     </div>
   </header>
@@ -31,176 +32,347 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap">
-        <div>
-          <span class="pill"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>Research demo — synthetic data only</span>
-          <h1 id="hero-title">Prior-authorization packets, <em>with the evidence attached.</em></h1>
-          <p class="lede">PA-Packet reads a patient's chart against an insurer's coverage rules, drafts an answer to every rule with
-            Claude, and links each answer to the record behind it. A reviewer checks every answer before a packet moves.</p>
+        <div class="hero-text">
+          <p class="kicker"><span>Prior authorization</span><span>Imaging</span><span>FHIR R4</span></p>
+          <h1 id="hero-title">Prior authorization, with the evidence attached.</h1>
+          <p class="lede">Chartproof reads a patient's chart against the payer's criteria for a lumbar spine or knee MRI, drafts an
+            answer to every criterion, and cites the visit, therapy record or note behind each one. A reviewer checks every
+            answer before a packet moves.</p>
           <div class="actions">
-            <a class="btn primary" href="/login">Sign in to review packets
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            <a class="btn" href="#how">See how it works</a>
+            <a class="btn primary" href="/login">Sign in to review packets</a>
+            <a class="text-link" href="#how">Walk through an example<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
           </div>
-          <ul class="assurances">
-            <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Every answer cites its evidence</li>
-            <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Gaps are flagged, not guessed</li>
-            <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>A person approves every packet</li>
+          <p class="demo-note">Research demo with synthetic patients. Never enter a real person's information.</p>
+        </div>
+
+        <div class="hero-art">
+          <figure class="scan" aria-labelledby="scan-caption">
+            <span class="scan-tag top">Sagittal · Lumbar</span>
+            <span class="scan-tag bottom">CPT 72148</span>
+            <svg viewBox="168 14 288 446" aria-hidden="true" focusable="false">
+              <path class="sp-canal" d="M326,26 C318,54 313,104 312,132 S308,168 310,182 S309,214 311.5,232 S314,262 318,281 S338,322 346,342 S362,384 366,402"/>
+              <g transform="translate(280 70) rotate(10)"><path class="sp-arch" d="M46,-14 L66,-17 C90,-14 108,-2 116,16 C120,26 113,32 104,30 L66,18 L46,12 Z"/><rect class="sp-body" x="-36" y="-21" width="72" height="42" rx="7"/></g>
+              <g transform="translate(272 126) rotate(6)"><path class="sp-arch" d="M46,-14 L66,-17 C90,-14 108,-2 116,16 C120,26 113,32 104,30 L66,18 L46,12 Z"/><rect class="sp-body" x="-36" y="-21" width="72" height="42" rx="7"/></g>
+              <g transform="translate(268 182)"><path class="sp-arch" d="M46,-14 L66,-17 C90,-14 108,-2 116,16 C120,26 113,32 104,30 L66,18 L46,12 Z"/><rect class="sp-body" x="-36" y="-21" width="72" height="42" rx="7"/></g>
+              <g transform="translate(270 238) rotate(-9)"><path class="sp-arch" d="M46,-14 L66,-17 C90,-14 108,-2 116,16 C120,26 113,32 104,30 L66,18 L46,12 Z"/><rect class="sp-body" x="-36" y="-21" width="72" height="42" rx="7"/></g>
+              <g transform="translate(278 293) rotate(-18)"><path class="sp-arch" d="M46,-14 L66,-17 C90,-14 108,-2 112,14 C114,24 107,29 99,27 L66,18 L46,12 Z"/><rect class="sp-body" x="-36" y="-21" width="72" height="42" rx="7"/></g>
+              <ellipse class="sp-disc" cx="0" cy="0" rx="34" ry="6" transform="translate(276 98) rotate(8)"/>
+              <ellipse class="sp-disc" cx="0" cy="0" rx="34" ry="6" transform="translate(270 154) rotate(3)"/>
+              <ellipse class="sp-disc" cx="0" cy="0" rx="34" ry="6" transform="translate(269 210) rotate(-4.5)"/>
+              <ellipse class="sp-disc focus" cx="0" cy="0" rx="34" ry="6" transform="translate(274 265.5) rotate(-13.5)"/>
+              <ellipse class="sp-disc" cx="0" cy="0" rx="33" ry="5.5" transform="translate(287 321) rotate(-26)"/>
+              <path class="sp-body" d="M257.6,344.8 L322.4,313.2 Q362,346 368.4,406.6 L353,419.4 Q316,372 257.6,344.8 Z"/>
+              <path class="sp-seam" d="M278,368 L336,342 M300,388 L352,370 M322,404 L362,392"/>
+              <path class="sp-body" d="M354,422 Q367,424 371,437 Q369,447 361,445 Q356,435 354,422 Z"/>
+              <g class="sp-label">
+                <text x="446" y="75" text-anchor="end">L1</text>
+                <text x="446" y="131" text-anchor="end">L2</text>
+                <text x="446" y="187" text-anchor="end">L3</text>
+                <text x="446" y="243" text-anchor="end">L4</text>
+                <text x="446" y="298" text-anchor="end">L5</text>
+                <text x="446" y="372" text-anchor="end">S1</text>
+              </g>
+              <path class="sp-lead" d="M310,265 L402,265"/>
+              <text class="sp-callout" x="406" y="269">L4–L5</text>
+            </svg>
+            <figcaption id="scan-caption" class="visually-hidden">Illustration: the lumbar spine from the side, L1 to the sacrum, the region a lumbar spine MRI covers. The disc between L4 and L5 is highlighted.</figcaption>
+          </figure>
+
+          <figure class="mock" aria-labelledby="mock-caption">
+            <div class="mock-head">
+              <div>
+                <span class="mock-kicker">Prior-authorization request</span>
+                <strong>MRI lumbar spine without contrast</strong>
+                <span class="mock-codes"><span class="code">CPT 72148</span><span class="code">ICD-10 M54.16</span></span>
+              </div>
+              <span class="chip meets_criteria"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Meets criteria</span>
+            </div>
+            <dl class="mock-patient">
+              <div><dt>Patient</dt><dd>Synthetic · F · 44</dd></div>
+              <div><dt>Requested</dt><dd>Nov 21</dd></div>
+              <div><dt>Policy</dt><dd>Version 1</dd></div>
+            </dl>
+            <div class="mock-row">
+              <span>Low back pain for 6 weeks or more</span>
+              <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
+              <div class="mock-cites"><span class="cite">Condition · since Sep 8</span><span class="cite">Visit · Nov 21</span></div>
+            </div>
+            <div class="mock-row">
+              <span>Six weeks of physical therapy or other care</span>
+              <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
+              <div class="mock-cites"><span class="cite">Physical therapy · Sep 22 to Nov 17</span></div>
+            </div>
+            <div class="mock-row">
+              <span>Seen in person in the last 60 days</span>
+              <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
+              <div class="mock-cites"><span class="cite">Visit · Nov 21 · in person</span></div>
+            </div>
+            <div class="mock-row">
+              <span>A red flag that allows imaging sooner</span>
+              <span class="chip not_met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Not met</span>
+              <div class="mock-cites"><span class="cite">Progress note · Nov 21</span></div>
+            </div>
+            <div class="mock-foot"><span>Waiting for a reviewer</span><span>4 of 4 answers cite the chart</span></div>
+            <figcaption id="mock-caption" class="visually-hidden">An example packet for a made-up patient: four coverage questions for a lumbar spine MRI, each with an answer and the records that show it.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec alt" id="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <header class="sec-head">
+          <p class="kicker"><span>Why it matters</span></p>
+          <h2 id="why-title">Before an insurer pays for an MRI, the clinic has to show it is needed.</h2>
+          <p>Prior authorization asks the ordering clinic to prove, before the scan, that the patient meets the insurer's coverage
+            criteria. For a spine or knee MRI that means finding how long the pain has lasted, which treatment was tried and for
+            how long, when the patient was last examined and whether there are warning signs, then copying each one into the
+            insurer's form.</p>
+        </header>
+        <dl class="figures flush">
+          <div><dt>Prior authorizations a practice completes per physician each week, on average</dt><dd>39</dd></div>
+          <div><dt>Hours a week physicians and their staff spend completing them</dt><dd>13</dd></div>
+          <div><dt>Physicians who say prior authorization adds to burnout</dt><dd>89%</dd></div>
+          <div><dt>Physicians who say it sometimes or often leads patients to abandon a recommended treatment</dt><dd>78%</dd></div>
+        </dl>
+        <p class="sources">Source: American Medical Association, 2024 Prior Authorization Physician Survey of 1,000 practising
+          physicians, fielded in December 2024.</p>
+
+        <div class="split later">
+          <header class="sec-head">
+            <h3 class="sub-title">The rules are changing.</h3>
+            <p>The CMS Interoperability and Prior Authorization Final Rule (CMS-0057-F, January 2024) sets new duties for
+              Medicare Advantage, Medicaid and CHIP plans, and for plans on the federal Marketplace.</p>
+          </header>
+          <dl class="standards dates">
+            <div><dt>January 2026</dt><dd>Decisions within 72 hours for urgent requests and 7 calendar days for standard ones, for every plan above except those on the federal Marketplace.</dd></div>
+            <div><dt>January 2026</dt><dd>A specific reason with every denial, so the clinic knows what is missing.</dd></div>
+            <div><dt>January 2027</dt><dd>A Prior Authorization API built on FHIR, so an EHR can ask whether authorization is needed, see which documents are required, and send the request.</dd></div>
+            <div><dt>In Chartproof</dt><dd>The coverage check is modelled on the Da Vinci CRD guide and the finished packet on DTR, two of the FHIR guides CMS recommends for that API.</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="how" aria-labelledby="how-title">
+      <div class="wrap">
+        <header class="sec-head">
+          <p class="kicker"><span>Worked example</span></p>
+          <h2 id="how-title">One request, from the chart to a decision.</h2>
+          <p>A synthetic patient with eleven weeks of low back pain running down the left leg is referred for a lumbar MRI.
+            This is what Chartproof does with the chart.</p>
+        </header>
+        <div class="example">
+          <ol class="flow">
+            <li><span class="flow-n">01</span><div><h3>The order arrives</h3><p>An order for CPT 72148 on the patient's chart opens a packet under the coverage policy version in force that day. A coverage check first asks whether the patient's insurer needs prior authorization for it at all.</p></div></li>
+            <li><span class="flow-n">02</span><div><h3>Chartproof reads the policy and the chart</h3><p>Through read-only tools it searches the diagnoses, visits, therapy, medicines, measurements and notes, and reads a note in full before citing it. It cannot change a record or send anything.</p></div></li>
+            <li><span class="flow-n">03</span><div><h3>Every criterion gets an answer</h3><p>Met, not met or insufficient, each with the records that show it. When the chart is silent, the answer is insufficient.</p></div></li>
+            <li><span class="flow-n">04</span><div><h3>Code checks the citations</h3><p>A cited record must exist, belong to this patient and not be marked entered in error. A failed check counts the answer as insufficient until a person reviews it.</p></div></li>
+            <li><span class="flow-n">05</span><div><h3>A reviewer decides</h3><p>They open the evidence, confirm or change each answer, then approve the packet or send it back. Each step goes into the activity log.</p></div></li>
+          </ol>
+
+          <figure class="exhibit" aria-labelledby="exhibit-caption">
+            <div class="note">
+              <div class="note-head"><span>Progress note</span><span>Nov 21 · in person</span></div>
+              <p><mark>Seen in clinic</mark><sup>1</sup> for follow-up of <mark>low back pain radiating to the left leg, which began on Sep 8</mark><sup>2</sup>.
+                <mark>Completed physical therapy from Sep 22 to Nov 17</mark><sup>3</sup> with a home exercise program; partial relief.
+                Taking naproxen 500 mg twice daily. <mark>Denies new bowel or bladder symptoms, saddle numbness, fever, history of cancer or recent trauma</mark><sup>4</sup>.
+                Exam: straight-leg raise positive on the left at 40°, strength 5/5, reflexes symmetric. Plan: MRI lumbar spine without contrast.</p>
+              <p class="note-sign">Synthetic record, written for this demo</p>
+            </div>
+            <ol class="annotations">
+              <li><span class="ann-n" aria-hidden="true">1</span><div>
+                <div class="ann-line"><strong>Seen in person in the last 60 days</strong><span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span></div>
+                <p>This visit, in person, on the day of the request.</p><span class="ref">Encounter · Office visit, Nov 21</span></div></li>
+              <li><span class="ann-n" aria-hidden="true">2</span><div>
+                <div class="ann-line"><strong>Pain for 6 weeks or more</strong><span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span></div>
+                <p>Began Sep 8: 74 days before the request.</p><span class="ref">Condition · Lumbar radiculopathy, onset Sep 8</span></div></li>
+              <li><span class="ann-n" aria-hidden="true">3</span><div>
+                <div class="ann-line"><strong>Six weeks of treatment, recently</strong><span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span></div>
+                <p>Eight weeks of physical therapy, ending 4 days before the request.</p><span class="ref">Procedure · Physical therapy</span></div></li>
+              <li><span class="ann-n" aria-hidden="true">4</span><div>
+                <div class="ann-line"><strong>A red flag that allows imaging sooner</strong><span class="chip not_met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Not met</span></div>
+                <p>A negative red-flag screen is documented, so the six-week rules apply.</p><span class="ref">DocumentReference · This note</span></div></li>
+            </ol>
+            <figcaption id="exhibit-caption" class="exhibit-cap">Seen in person, with six weeks of pain and six weeks of treatment:
+              <span class="chip meets_criteria"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Meets criteria</span></figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec alt" id="inside" aria-labelledby="inside-title">
+      <div class="wrap">
+        <header class="sec-head">
+          <p class="kicker"><span>Inside a packet</span></p>
+          <h2 id="inside-title">What it reads, and what it hands the reviewer.</h2>
+          <p>Chartproof works only from the chart of the one patient on the request, and returns a packet a reviewer can check
+            line by line.</p>
+        </header>
+        <div class="columns">
+          <div>
+            <h3 class="also-title">Reads from the chart</h3>
+            <dl class="records">
+              <div><dt>Condition</dt><dd>Diagnoses, and when each began</dd></div>
+              <div><dt>Encounter</dt><dd>Visits: in person, by phone or by video, and the reason</dd></div>
+              <div><dt>Procedure</dt><dd>Physical therapy, injections and surgery</dd></div>
+              <div><dt>MedicationRequest</dt><dd>Prescriptions, such as NSAIDs and muscle relaxants</dd></div>
+              <div><dt>Observation</dt><dd>Exam findings and measurements, such as strength or temperature</dd></div>
+              <div><dt>DocumentReference</dt><dd>Clinical notes, each read in full before it is cited</dd></div>
+              <div><dt>ServiceRequest</dt><dd>Orders and referrals, such as for physical therapy</dd></div>
+              <div><dt>FamilyMemberHistory</dt><dd>Family history, such as cancer</dd></div>
+            </dl>
+          </div>
+          <div>
+            <h3 class="also-title">Hands the reviewer</h3>
+            <ul class="also one">
+              <li><strong>The order.</strong> Service, CPT and ICD-10 codes, request date, and the policy version it is judged under.</li>
+              <li><strong>An answer to every criterion.</strong> The reason in plain words, and the records behind it, each one a click away.</li>
+              <li><strong>A citation check.</strong> Every cited record is confirmed to exist, to belong to this patient and not to be marked entered in error.</li>
+              <li><strong>A suggested decision.</strong> Meets criteria, does not meet, or needs more information, from the policy's own approval rule.</li>
+              <li><strong>Exports.</strong> A printable packet, and a FHIR QuestionnaireResponse in the DTR shape.</li>
+            </ul>
+            <h3 class="also-title">Three possible answers</h3>
+            <dl class="answers">
+              <div><dt><span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span></dt><dd>The chart shows the criterion is satisfied, and the answer cites where.</dd></div>
+              <div><dt><span class="chip not_met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Not met</span></dt><dd>The chart shows it is not satisfied, and the answer cites where.</dd></div>
+              <div><dt><span class="chip insufficient"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>Insufficient</span></dt><dd>The chart does not settle it. Nothing is guessed, and the packet needs more information.</dd></div>
+            </dl>
+          </div>
+        </div>
+        <h3 class="also-title">Standards</h3>
+        <dl class="standards across">
+          <div><dt>FHIR R4</dt><dd>The chart is read from a HAPI FHIR server: patients, diagnoses, visits, therapy, medicines, measurements and notes.</dd></div>
+          <div><dt>CDS Hooks</dt><dd>A CRD-style check answers “is prior authorization needed?” for the order, from the insurer on the patient's newest claim.</dd></div>
+          <div><dt>Questionnaire</dt><dd>Each policy exports as a FHIR Questionnaire, and each packet as a QuestionnaireResponse in the Da Vinci DTR shape.</dd></div>
+          <div><dt>Synthea</dt><dd>Test patients are Synthea-generated, plus synthetic patients from a public EHR test server. No real patient data.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="sec" id="criteria" aria-labelledby="criteria-title">
+      <div class="wrap">
+        <div class="split">
+          <header class="sec-head">
+            <p class="kicker"><span>Coverage policy</span><span>CPT 72148</span></p>
+            <h2 id="criteria-title">The criteria, written down and versioned.</h2>
+            <p>Each service has a policy written from public imaging guidelines, with the source sentence quoted under every rule.
+              An admin approves each version, and every packet keeps the version it was judged under.</p>
+            <p class="sources">Sources for the lumbar MRI policy: eviCore Spine Imaging Guidelines V1.0.2023, sections SP-1 and SP-5.1;
+              Washington State L&amp;I, Imaging Guidelines: Lumbar Spine MRI (2010); Anthem CG-RAD-29. The policy is a composite
+              for this demo, not any payer's actual policy.</p>
+          </header>
+          <div class="policy">
+            <div class="policy-head"><strong>MRI lumbar spine without contrast</strong><span>CPT 72148 · version 1</span></div>
+            <table class="policy-table">
+              <thead><tr><th scope="col">Criterion</th><th scope="col">Met when the chart shows</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Pain for 6 weeks or more</th><td>The current episode began 42 or more days before the request: an onset date, a stated duration, or a visit, diagnosis or treatment for it that long ago.</td></tr>
+                <tr><th scope="row">Six weeks of treatment, recently</th><td>Physical therapy, NSAIDs or other pain medicine, muscle relaxants or a home exercise program for this episode, started 42 or more days before the request and still going within the 90 days before it.</td></tr>
+                <tr><th scope="row">Seen in person in the last 60 days</th><td>An in-person visit for the back pain 0 to 60 days before the request. Phone and video visits do not count.</td></tr>
+                <tr><th scope="row">A red flag</th><td>Cauda equina signs, severe or progressive weakness, a history of cancer, fever or suspected spinal infection, or a suspected fracture.</td></tr>
+              </tbody>
+            </table>
+            <p class="policy-rule"><span>Approve when</span>Seen in person in the last 60 days <b>and</b> either a red flag, <b>or</b> six weeks of pain <b>and</b> six weeks of treatment.</p>
+            <p class="policy-foot">Also included: MRI knee without contrast, CPT 73721, with its own criteria for a recent X-ray, exam findings and treatment.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec alt" id="results" aria-labelledby="results-title">
+      <div class="wrap">
+        <header class="sec-head">
+          <p class="kicker"><span>Evaluation</span></p>
+          <h2 id="results-title">Scored against hand-labelled cases.</h2>
+          <p>Each test case is a synthetic patient whose correct answers were labelled by hand. An answer counts as right only when
+            it matches the label, cites at least one labelled record, and every citation passes the check.</p>
+        </header>
+        <dl class="figures flush">
+          <div><dt>Synthetic test cases: 53 for lumbar spine MRI and 16 for knee MRI</dt><dd>69</dd></div>
+          <div><dt>Answers that matched the labels in the latest full run: 260 of 260</dt><dd>100%</dd></div>
+          <div><dt>Seconds to draft one packet in testing</dt><dd>17–33</dd></div>
+          <div><dt>Answers right for a small open model (Qwen 2.5 7B) run on a laptop, for comparison</dt><dd>30%</dd></div>
+        </dl>
+        <h3 class="also-title">Cases that test the edges</h3>
+        <ul class="also edges">
+          <li>Physical therapy that ended exactly 90 days before the request, which counts, and 91 days, which does not.</li>
+          <li>An onset date two years ago, while the latest note says this episode began 12 days ago.</li>
+          <li>The only recent in-person visit is an annual physical, not a visit for the back pain.</li>
+          <li>Weakness of 4/5, which is not a red flag, beside 3/5 recorded only as a number, which is.</li>
+          <li>A fever earlier in the episode, with “afebrile today” in the latest note.</li>
+          <li>For the knee: an X-ray right at the 60-day limit, and home exercises that do not count as active treatment.</li>
+        </ul>
+        <p class="caveat"><strong>Read with care.</strong> The labels were drafted with help from the same family of model that is
+          scored, and no clinician has reviewed them yet. A perfect score shows the drafts agree with the labels, not that they are
+          clinically right. A review sheet of all 69 cases is ready for a clinician, and any packet in the app can be marked as a
+          new test case.</p>
+      </div>
+    </section>
+
+    <section class="sec" id="safeguards" aria-labelledby="safeguards-title">
+      <div class="wrap split">
+        <header class="sec-head">
+          <p class="kicker"><span>Safeguards</span></p>
+          <h2 id="safeguards-title">Three rules it never breaks.</h2>
+          <p>Built in, checked by code, and measured on every evaluation run.</p>
+        </header>
+        <div>
+          <ol class="rules">
+            <li><span class="rule-n" aria-hidden="true">1</span><div><h3>Every “met” or “not met” cites a record.</h3><p>No citation, no answer.</p></div></li>
+            <li><span class="rule-n" aria-hidden="true">2</span><div><h3>Missing evidence means “insufficient”.</h3><p>It never guesses to fill a gap in the chart.</p></div></li>
+            <li><span class="rule-n" aria-hidden="true">3</span><div><h3>Nothing moves without a person.</h3><p>A reviewer approves every packet. This demo sends nothing to a payer.</p></div></li>
+          </ol>
+          <h3 class="also-title">Who does what</h3>
+          <dl class="standards dates">
+            <div><dt>Staff</dt><dd>Add chart records and new requests, and ask for drafts.</dd></div>
+            <div><dt>Reviewer</dt><dd>Confirm or change each answer, approve a packet or send it back, draft policy changes and run the evaluation.</dd></div>
+            <div><dt>Admin</dt><dd>Everything above, plus approving policy versions, managing users and backups.</dd></div>
+            <div><dt>Viewer</dt><dd>Read packets and charts, and change nothing.</dd></div>
+          </dl>
+          <h3 class="also-title">Around the rules</h3>
+          <ul class="also">
+            <li><strong>Activity log.</strong> Sign-ins, chart changes, drafts, reviews and decisions, in a log that cannot be edited or deleted.</li>
+            <li><strong>Roles checked by the server.</strong> On every request, not only hidden in the page.</li>
+            <li><strong>Evidence in place.</strong> Open any cited visit, therapy record or full note without leaving the packet.</li>
+            <li><strong>Two-step sign-in.</strong> Optional, with an authenticator app; an admin can require it.</li>
+            <li><strong>Measured.</strong> Drafted answers are scored against the hand labels, and any packet can become a new test case.</li>
+            <li><strong>Backups.</strong> A daily backup of everything the app keeps.</li>
           </ul>
         </div>
-
-        <figure class="mock" aria-labelledby="mock-caption">
-          <div class="mock-bar">
-            <div><strong>Lumbar spine MRI</strong><span class="muted">Prior-authorization packet · example patient</span></div>
-            <span class="chip meets_criteria"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Meets criteria</span>
-          </div>
-          <div class="mock-row">
-            <span>Low back pain for 6 weeks or more</span>
-            <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
-            <div class="mock-cites">
-              <span class="cite"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6 6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg>Low back pain · since Sep 8</span>
-              <span class="cite"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Office visit · Nov 21</span>
-            </div>
-          </div>
-          <div class="mock-row">
-            <span>Six weeks of physical therapy or other care first</span>
-            <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
-            <div class="mock-cites">
-              <span class="cite"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Physical therapy · Sep 22 to Nov 17</span>
-            </div>
-          </div>
-          <div class="mock-row">
-            <span>Seen in person in the last 60 days</span>
-            <span class="chip met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Met</span>
-            <div class="mock-cites">
-              <span class="cite"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Office visit · Nov 21</span>
-            </div>
-          </div>
-          <div class="mock-row">
-            <span>A red flag that allows imaging sooner</span>
-            <span class="chip not_met"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>Not met</span>
-            <div class="mock-cites">
-              <span class="cite"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8"/></svg>Doctor's note · Nov 21</span>
-            </div>
-          </div>
-          <div class="mock-foot">
-            <span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Waiting for a reviewer</span>
-            <span>4 of 4 answers cite their evidence</span>
-          </div>
-          <figcaption id="mock-caption" class="visually-hidden">An example of a drafted packet for a made-up patient: four coverage questions, each with an answer and the records that show it.</figcaption>
-        </figure>
       </div>
     </section>
 
-    <section class="band" id="how" aria-labelledby="how-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="how-title">How it works</h2>
-          <p>Three steps, with a person in charge of the last one.</p>
-        </div>
-        <ol class="steps">
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></svg></span>
-            <h3>Claude reads the chart</h3>
-            <p>Claude reads the approved coverage policy and one patient's records through read-only tools. It cannot change a record or send anything.</p>
-          </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
-            <h3>Every answer has a receipt</h3>
-            <p>Each “met” or “not met” links to the records that show it. Code checks every link: the record must exist and belong to this patient. Missing evidence means “insufficient”.</p>
-          </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg></span>
-            <h3>A person decides</h3>
-            <p>A reviewer opens the evidence, confirms or changes each answer, then approves the packet or sends it back. Every step goes into the activity log.</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <section class="band alt" id="features" aria-labelledby="features-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="features-title">Built for the person who signs off</h2>
-          <p>Everything a reviewer needs to check an answer is one click away, and nothing happens out of sight.</p>
-        </div>
-        <div class="features">
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-            <h3>Evidence you can open</h3>
-            <p>Open any cited record in place: the visit, the therapy dates, the full doctor's note, and how long before the request each one was.</p>
-          </div>
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
-            <h3>Citations checked by code</h3>
-            <p>A citation to a record that does not exist, belongs to someone else or was removed is flagged before anyone reviews the answer.</p>
-          </div>
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
-            <h3>Versioned coverage policies</h3>
-            <p>Rules are written from public insurer policies with the source sentence quoted. An admin approves each version, and every packet keeps the version it was judged under.</p>
-          </div>
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
-            <h3>A complete activity log</h3>
-            <p>Sign-ins, chart changes, Claude runs, reviews and decisions are recorded in a log that cannot be edited or deleted.</p>
-          </div>
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg></span>
-            <h3>Measured, not assumed</h3>
-            <p>Claude's answers are scored against 69 hand-labelled test cases, and any packet can become a new test case.</p>
-          </div>
-          <div class="feature">
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-            <h3>Careful with access</h3>
-            <p>Separate roles for staff, reviewers and viewers, optional two-step sign-in, and a daily backup of everything the app keeps.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="band safeguards" id="safeguards" aria-labelledby="safeguards-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="safeguards-title">Three rules it never breaks</h2>
-          <p>Built in, checked by code, and measured on every evaluation run.</p>
-        </div>
-        <ol class="rules">
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
-            <h3>Every “met” or “not met” cites a record</h3>
-            <p>No citation, no answer.</p>
-          </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
-            <h3>Missing evidence means “insufficient”</h3>
-            <p>It never guesses to fill a gap.</p>
-          </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg></span>
-            <h3>Nothing moves without a person</h3>
-            <p>A reviewer approves every packet. This demo sends nothing to an insurer.</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <section class="band" id="faq" aria-labelledby="faq-title">
-      <div class="wrap">
-        <div class="band-head">
-          <h2 id="faq-title">Questions</h2>
-        </div>
+    <section class="sec alt" id="faq" aria-labelledby="faq-title">
+      <div class="wrap split">
+        <header class="sec-head">
+          <p class="kicker"><span>Questions</span></p>
+          <h2 id="faq-title">Before you sign in.</h2>
+        </header>
         <div class="faq">
           <details>
-            <summary>Does PA-Packet send anything to an insurer?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <summary>Does Chartproof send anything to an insurer?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
             <p>No. Approving a packet marks it ready to submit. This research demo never sends anything anywhere.</p>
           </details>
           <details>
-            <summary>Where do the coverage rules come from?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-            <p>Each service has a policy written from a public insurer policy or clinical guideline, with the source sentence quoted under every rule. Claude only uses a version an admin has approved. The included rules are a composite of public guidelines, not a real insurer's policy.</p>
+            <summary>Who writes the drafts?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <p>A language model, working only through Chartproof's read-only chart tools. It sees the approved policy and the chart of the one patient on the request, cannot change a record, and every answer it gives is checked by code and then by a person.</p>
           </details>
           <details>
-            <summary>What does Claude see?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-            <p>Only the approved policy and the chart of the one patient on the request, through read-only tools. It cannot change a record.</p>
+            <summary>Which services does it cover?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <p>Two: MRI of the lumbar spine without contrast (CPT 72148) and MRI of the knee without contrast (CPT 73721). An admin can add a service by pasting the text of a public policy. Every rule must quote the sentence it comes from, and nothing is used until an admin approves it.</p>
+          </details>
+          <details>
+            <summary>Where do the coverage rules come from?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <p>Each service has a policy written from public payer policies and clinical guidelines, with the source sentence quoted under every rule. Only a version an admin has approved is used. The included rules are a composite of public guidelines, not a real insurer's policy.</p>
+          </details>
+          <details>
+            <summary>What happens when the chart does not say?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <p>The answer is insufficient, with nothing cited, and the packet needs more information before it can be approved. Chartproof never fills a gap with a guess.</p>
+          </details>
+          <details>
+            <summary>How long does a draft take?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <p>About half a minute once it starts. Requests wait in a queue, and the packet page updates by itself when the draft is ready.</p>
           </details>
           <details>
             <summary>Can I use it with real patients?<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -210,16 +382,13 @@
       </div>
     </section>
 
-    <section class="band tight" aria-labelledby="cta-title">
+    <section class="closing" aria-labelledby="closing-title">
       <div class="wrap">
-        <div class="cta">
-          <div>
-            <h2 id="cta-title">Ready to review a packet?</h2>
-            <p>Sign in with the account your administrator gave you.</p>
-          </div>
-          <a class="btn" href="/login">Sign in
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+        <div>
+          <h2 id="closing-title">Reviewing packets for the demo?</h2>
+          <p>Sign in with the account your administrator gave you.</p>
         </div>
+        <a class="btn primary" href="/login">Sign in</a>
       </div>
     </section>
   </main>
@@ -228,13 +397,16 @@
     <div class="wrap">
       <div>
         <a class="brand" href="/">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          PA-Packet
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Chartproof
         </a>
-        <p>Research demo — synthetic data only. Not medical or billing advice; there is no real patient data. The coverage rules are a composite of public guidelines, not a real insurer's policy.</p>
+        <p>Research demo — synthetic data only. Not medical or billing advice; there is no real patient data. The coverage rules are a composite of public guidelines, not a real insurer's policy. CPT is a registered trademark of the American Medical Association.</p>
       </div>
       <nav aria-label="Footer">
+        <a href="#why">Why it matters</a>
         <a href="#how">How it works</a>
+        <a href="#criteria">Criteria</a>
+        <a href="#results">Results</a>
         <a href="#safeguards">Safeguards</a>
         <a href="#faq">Questions</a>
         <a href="/login">Sign in</a>

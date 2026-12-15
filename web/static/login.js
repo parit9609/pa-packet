@@ -55,7 +55,7 @@ form.addEventListener("submit", async (event) => {
     }
     say("error", data.error || "Sign-in failed. Try again.");
   } catch {
-    say("error", "Cannot reach PA-Packet. Check your connection, then try again.");
+    say("error", "Cannot reach Chartproof. Check your connection, then try again.");
   }
   codeField.hidden = true;
   form.password.value = "";

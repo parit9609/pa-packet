@@ -269,11 +269,11 @@ def staleness(draft, patient_ref):
     if not draft:
         return None
     if chart_changed_since(patient_ref, draft.get("created")):
-        return "The chart changed after Claude drafted this packet."
+        return "The chart changed after this packet was drafted."
     used = draft.get("policy") or LEGACY_POLICY
     now = policies.active(used["cpt"])
     if now and now["version"] != used["version"]:
-        return (f"Version {now['version']} of the policy was approved after Claude drafted this packet "
+        return (f"Version {now['version']} of the policy was approved after this packet was drafted "
                 f"under version {used['version']}.")
     return None
 
@@ -459,8 +459,8 @@ def start_two_step(request, body):
         return error("Your password is wrong.", 400)
     secret = pyotp.random_base32()  # 160 bits, base32, like the secrets made before pyotp: those keep working
     query("UPDATE users SET totp_pending = ? WHERE username = ?", (secret, username))
-    uri = "otpauth://totp/" + urllib.parse.quote(f"PA-Packet:{username}") + "?" + urllib.parse.urlencode(
-        {"secret": secret, "issuer": "PA-Packet"})
+    uri = "otpauth://totp/" + urllib.parse.quote(f"Chartproof:{username}") + "?" + urllib.parse.urlencode(
+        {"secret": secret, "issuer": "Chartproof"})
     return {"secret": secret, "uri": uri}
 
 
@@ -866,7 +866,7 @@ def review_answer(request, body):
     if review_state(packet_events(pid), draft)["decision"]:
         return error("This packet is already decided.", 409)
     if status != draft["answers"][criterion]["status"] and not note:
-        return error("Say why you changed Claude's answer.", 400)
+        return error("Say why you changed the drafted answer.", 400)
     log(request.state.user["username"], "review_answer", pid, draft=draft["id"], criterion=criterion, status=status,
         claude_status=draft["answers"][criterion]["status"], note=note)
     return {"ok": True}
@@ -889,7 +889,7 @@ def decide_packet(request, body):
         return error("Say what is missing.", 400)
     patient_ref, username = packet_patient(pid), request.state.user["username"]
     if action == "approve_packet" and (why := staleness(draft, patient_ref)):
-        return error(f"{why} Ask Claude to redraft before approving.", 409)
+        return error(f"{why} Redraft before approving.", 409)
     self_entered = bool(query(
         "SELECT 1 FROM audit WHERE username = ? AND action IN (%s) AND json_extract(detail, '$.patient') = ? LIMIT 1"
         % ",".join("?" * len(CHART_ACTIONS)), (username, *CHART_ACTIONS, patient_ref)))
@@ -912,7 +912,7 @@ def run_agent(request, body):
                      "Draft anyway only if you know the insurer needs one.", 409)
     if not jobs.add(pid, request.state.user["username"], pa_needed=coverage["pa_needed"], payer=coverage["payer"],
                     **({"anyway": True} if anyway and coverage["pa_needed"] == "no" else {})):
-        return error("This packet is already waiting for Claude or being drafted.", 409)
+        return error("This packet is already in the drafting queue.", 409)
     return {"queue": jobs.waiting().get(pid)}
 
 
@@ -1130,7 +1130,7 @@ def policy_from_text(request, body):
     try:
         draft = agent.draft_policy(text)
     except agent.AgentError as err:
-        return error(f"Claude could not draft the rules: {err}", 502)
+        return error(f"The rules could not be drafted: {err}", 502)
     flat = _flat(text)
     quotes = {str(c.get("id")): bool(_flat(c.get("source_quote") or "")) and _flat(c.get("source_quote")) in flat
               for c in (draft.get("criteria") if isinstance(draft.get("criteria"), list) else []) if isinstance(c, dict)}
@@ -1185,7 +1185,7 @@ def audit_log(request):
 async def tool_error(request, exc):
     if "cannot reach" in str(exc):
         return error("The patient record server is not answering. Try again in a minute; if it keeps happening, "
-                     "tell whoever runs PA-Packet.", 502)
+                     "tell whoever runs Chartproof.", 502)
     return error(str(exc), 400)
 
 
@@ -1194,10 +1194,10 @@ async def policy_error(request, exc):
 
 
 ERROR_PAGE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · PA-Packet</title><link rel="stylesheet" href="/static/style.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>{title} · Chartproof</title><link rel="stylesheet" href="/static/style.css"></head>
 <body><main class="error-page"><div class="error-card">
-<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>PA-Packet</a>
+<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Chartproof</a>
 <span class="tile"><svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>
 <h1>{title}</h1><p>{text}</p>
 <div class="toolbar"><a class="btn primary" href="/app">Go to the app</a><a class="btn" href="/">Home page</a></div>
@@ -1282,7 +1282,7 @@ app = Starlette(
 
 
 def main():
-    ap = argparse.ArgumentParser(description="PA-Packet app")
+    ap = argparse.ArgumentParser(description="Chartproof app")
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 only inside a container (docker-compose.yml)")
     sub = ap.add_subparsers(dest="command")

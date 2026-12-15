@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="1200" height="760" fill="#fcfbf8"/>
+  <rect width="1200" height="14" fill="#238650"/>
+  <text x="56" y="66" font-size="24" font-weight="700" fill="#238650">PA-PACKET ARCHITECTURE</text>
+  <text x="56" y="112" font-size="40" font-weight="700" fill="#142034">AI drafts. Code verifies. Human decides.</text>
+  <text x="56" y="148" font-size="21" fill="#5f6978">Synthetic data only. The agent cannot browse freely, write records, or submit anything.</text>
+
+  <!-- layers -->
+  <g font-size="24" font-weight="700">
+    <rect x="56" y="182" width="1088" height="84" rx="18" fill="#238650"/>
+    <text x="84" y="218" fill="#ffffff">HUMAN REVIEW</text>
+    <text x="84" y="248" font-size="20" font-weight="400" fill="#ffffff">Packet + evidence + audit trail + printable PDF</text>
+
+    <rect x="56" y="282" width="1088" height="84" rx="18" fill="#5ab478"/>
+    <text x="84" y="318" fill="#ffffff">VERIFICATION</text>
+    <text x="84" y="348" font-size="20" font-weight="400" fill="#ffffff">Citation check · policy rule decides · coverage check (is authorization needed?)</text>
+
+    <rect x="56" y="382" width="1088" height="84" rx="18" fill="#8fd0a5"/>
+    <text x="84" y="418" fill="#142034">DRAFTING QUEUE</text>
+    <text x="84" y="448" font-size="20" font-weight="400" fill="#142034">Queued, retried, restart-safe · time, tokens and cost tracked per draft</text>
+
+    <rect x="56" y="482" width="1088" height="84" rx="18" fill="#c2e6cf"/>
+    <text x="84" y="518" fill="#142034">AI AGENT — 5 READ-ONLY TOOLS</text>
+    <text x="84" y="548" font-size="20" font-weight="400" fill="#142034">Get policy · get request · search records · read note · check answer</text>
+
+    <rect x="56" y="582" width="1088" height="84" rx="18" fill="#eef7f0" stroke="#238650" stroke-width="2"/>
+    <text x="84" y="618" fill="#142034">FHIR RECORDS + DATABASE</text>
+    <text x="84" y="648" font-size="20" font-weight="400" fill="#142034">Synthetic patients · SQLite or Postgres · standard FHIR export (CRD / DTR shapes)</text>
+  </g>
+
+  <!-- up arrows: evidence flows up -->
+  <g stroke="#238650" stroke-width="5" fill="none">
+    <path d="M1080 582 L1080 278" marker-end="url(#arrow)"/>
+  </g>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="5" refY="5" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#238650"/>
+    </marker>
+  </defs>
+  <text x="1096" y="440" font-size="18" fill="#238650" transform="rotate(90 1096 440)">evidence flows up</text>
+
+  <text x="56" y="720" font-size="20" fill="#5f6978">Every answer cites a record ID, or it is “insufficient”. Nothing is submitted without human approval.</text>
+</svg>

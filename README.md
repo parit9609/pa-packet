@@ -14,6 +14,16 @@ and waits for a human to approve it.
 2. If the evidence is missing, it answers "insufficient".
 3. Nothing is submitted without human approval.
 
+## Architecture
+
+![PA-Packet architecture: human review over verification, drafting queue, a read-only-tool agent, and FHIR records](docs/architecture.svg)
+
+The agent drafts each criterion as met, not met, or insufficient, with a citation
+for every answer. A separate check verifies each citation, the policy rule decides
+the outcome, and a human approves the packet. Drafts run through a restart-safe
+queue with time, token and cost tracking, and the app can export the coverage
+check and questionnaire in standard FHIR shapes (CRD / DTR).
+
 ## Run the starter test
 Needs Python 3.10 or newer. No packages to install (the web app tests are skipped without them).
 

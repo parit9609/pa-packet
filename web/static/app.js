@@ -30,6 +30,7 @@ const ACTION = {
   open_case: "Opened a packet", open_packet: "Opened a packet", run_agent: "Asked Claude to draft",
   agent_finished: "Claude finished drafting", review_answer: "Reviewed an answer", approve_packet: "Approved a packet",
   send_back_packet: "Sent a packet back", print_packet: "Printed or saved the packet as PDF",
+  export_packet: "Exported the packet as FHIR",
   save_policy_draft: "Saved a policy draft", approve_policy: "Approved a policy version", discard_policy: "Discarded a policy draft",
   policy_from_text: "Asked Claude to draft rules from policy text", label_test_case: "Labelled a test case",
   remove_test_case: "Removed a test case", eval_started: "Started an evaluation run", eval_stopped: "Stopped an evaluation run",
@@ -304,8 +305,9 @@ function describe(e, names = {}) {
         (d.status !== d.claude_status ? ` (Claude said ${LABEL[d.claude_status] || "nothing"})` : "") + note;
     case "approve_packet": case "send_back_packet":
       return `Outcome: ${nice(d.outcome)}${note}` + (d.self_entered ? " · this person also entered this patient's chart" : "");
-    case "agent_finished": return d.error ? `Failed: ${clean(d.error)}` : `Draft: ${nice(d.decision)}`;
-    case "run_agent": return modelName(d.model);
+    case "agent_finished": return [d.error ? `Failed: ${clean(d.error)}` : `Draft: ${nice(d.decision)}`, runCost(d)].filter(Boolean).join(" · ");
+    case "run_agent": return [modelName(d.model), d.pa_needed && `prior authorization ${PA_NEEDED[d.pa_needed] || d.pa_needed}${d.payer ? ` (${d.payer})` : ""}`,
+      d.anyway && "drafted anyway"].filter(Boolean).join(" · ");
     case "create_request": return svc(d.name) + of(d.patient);
     case "add_record": case "edit_record": return `${kindOf(d.record)}: ${d.name || "unnamed"}${of(d.patient)}`;
     case "remove_record": return `${kindOf(d.record)}: ${svc(d.name) || "unnamed"}${of(d.patient)} · reason: “${d.reason}”`;
@@ -436,6 +438,12 @@ function infoDialog(heading, ...body) {
   dlg.showModal();
 }
 
+const PA_NEEDED = { yes: "needed", no: "not needed", unknown: "unknown" };
+// time, tokens and API-equivalent cost of one Claude run, from the agent_finished audit entry
+const runCost = (d) => [d.wait_seconds != null && `waited ${Math.round(d.wait_seconds)} s`,
+  d.run_seconds != null && `ran ${Math.round(d.run_seconds)} s`,
+  d.input_tokens != null && `${num(d.input_tokens)} tokens in, ${num(d.output_tokens)} out`,
+  d.cost_usd != null && `$${Number(d.cost_usd).toFixed(3)} at API prices`].filter(Boolean).join(" · ");
 const draftChip = (p) => (p.queue ? chip("running", p.queue.state === "drafting" ? "Drafting" : "Waiting for Claude")
   : p.draft_error ? chip("does_not_meet", "Draft failed") : chip(p.draft_decision || "no_draft"));
 const bar = (fraction, label) => {
@@ -618,16 +626,18 @@ function decisionSection(ctx) {
 
 function draftButton(d, primary) {
   if (!can("draft") || d.removed) return null;
-  const label = d.queue ? (d.queue.state === "drafting" ? "Drafting" : "Waiting for Claude") : d.draft ? "Ask Claude to redraft" : "Ask Claude to draft";
+  const notNeeded = d.coverage?.pa_needed === "no";
+  const label = d.queue ? (d.queue.state === "drafting" ? "Drafting" : "Waiting for Claude") : notNeeded ? "Draft anyway" : d.draft ? "Ask Claude to redraft" : "Ask Claude to draft";
   return btnIcon(d.draft ? "refresh" : "play", label, {
-    class: primary ? "primary" : "small", disabled: !!d.queue,
+    class: primary && !notNeeded ? "primary" : "small", disabled: !!d.queue,
     onclick: async (e) => {
       const button = e.currentTarget;
-      const ok = await confirmDialog({ title: d.draft ? "Ask Claude to redraft?" : "Ask Claude to draft?", ok: "Ask Claude",
-        text: "Claude drafts this packet on your Claude plan: about half a minute once it starts. Reviews of an older draft stay in the activity log." });
+      const ok = await confirmDialog({ title: notNeeded ? "Draft a packet that is not needed?" : d.draft ? "Ask Claude to redraft?" : "Ask Claude to draft?", ok: "Ask Claude",
+        text: (notNeeded ? `The coverage check says no prior authorization is needed: ${d.coverage.why} Draft only if you know the insurer needs one. ` : "") +
+          "Claude drafts this packet on your Claude plan: about half a minute once it starts. Reviews of an older draft stay in the activity log." });
       if (!ok) return;
       button.disabled = true;
-      try { await api(`/api/packets/${d.id}/run`, {}); await showPacket(d.id); } catch (x) { toast(x.message); button.disabled = false; }
+      try { await api(`/api/packets/${d.id}/run`, notNeeded ? { anyway: true } : {}); await showPacket(d.id); } catch (x) { toast(x.message); button.disabled = false; }
     },
   });
 }
@@ -739,6 +749,7 @@ function packetSide(d) {
       ["Patient", d.patient.name], ["Sex", nice(d.patient.gender)], ["Born", day(d.patient.birth_date)],
       ["Service", svc(d.request.name)], ["Requested", day(d.request.authored)], ["Order", nice(d.request.status)], ["On the chart", counts]]),
     h("a", { href: `#/patient/${d.patient.id}`, class: "side-link" }, "Open the patient's chart", icon("arrow-right", "icon sm"))),
+    coverageCard(d),
     h("section", { class: "card" }, h("h2", {}, "Coverage policy"), facts([["Service", svc(d.policy.service)],
       ["Version", d.policy.version === d.current_policy_version ? `Version ${d.policy.version} (in force)`
         : `Version ${d.policy.version}. Version ${d.current_policy_version} is now in force.`]]),
@@ -746,7 +757,9 @@ function packetSide(d) {
     testCaseCard(d),
     h("section", { class: "card" }, h("h2", {}, "Claude's draft"),
       draft && !draft.error ? facts([["By", modelName(draft.model)], ["Created", when(draft.created)],
-        ["Took", draft.seconds != null ? `${Math.round(draft.seconds)} seconds` : null]])
+        ["Took", draft.seconds != null ? `${Math.round(draft.seconds)} seconds${draft.turns ? `, ${plural(draft.turns, "step")}` : ""}` : null],
+        ["Tokens", draft.usage ? `${num(draft.usage.input_tokens)} in, ${num(draft.usage.output_tokens)} out` : null],
+        ["Cost", draft.usage?.cost_usd != null ? `$${Number(draft.usage.cost_usd).toFixed(3)} at API prices (your plan is not billed per packet)` : null]])
         : h("p", { class: "muted small" }, "No usable draft yet."),
       h("div", { class: "spaced" }, draftButton(d))),
     h("section", { class: "card" }, h("h2", {}, "Activity"),
@@ -754,6 +767,18 @@ function packetSide(d) {
         h("strong", {}, ACTION[e.action] || nice(e.action)), h("span", { class: "muted" }, `${e.username || "System"} · ${when(e.at)}`),
         describe(e, names) ? h("div", {}, describe(e, names)) : null)))
         : h("p", { class: "muted small" }, "Nothing yet.")));
+}
+
+// The CRD-style check: does the patient's insurer need prior authorization for this order?
+function coverageCard(d) {
+  const c = d.coverage;
+  if (!c) return null;
+  return h("section", { class: "card" }, h("h2", {}, "Prior authorization"), facts([
+    ["Needed", cap(PA_NEEDED[c.pa_needed])], ["Insurer", c.payer ? `${c.payer} (newest claim, ${day(c.claim_date)})` : "None on file"],
+    ["Reviewed by", c.reviewed_by], ["Rule", c.source]]),
+  h("p", { class: "small muted spaced" }, c.why),
+  h("a", { href: `/api/packets/${encodeURIComponent(d.id)}/coverage-check`, download: `coverage-check-${d.id}.json`, class: "side-link" },
+    "Download the CRD reply (CDS Hooks)", icon("download", "icon sm")));
 }
 
 async function showPacket(id, opened = false) {
@@ -772,6 +797,7 @@ async function showPacket(id, opened = false) {
         : `Waiting for Claude: ${plural(d.queue.ahead, "packet")} ahead. This page updates by itself.`)));
   }
   if (d.stale && !d.review.decision) main.append(notice("warn", clean(d.stale), "Ask Claude to redraft before approving."));
+  if (d.coverage?.pa_needed === "no" && !d.draft) main.append(notice("info", "No prior authorization needed", d.coverage.why));
   if (!d.draft) {
     main.append(emptyState("file-text", "Claude has not drafted this packet yet",
       "Claude reads the chart, answers every question in the coverage policy and cites the records behind each answer.", draftButton(d, true)));
@@ -788,7 +814,9 @@ async function showPacket(id, opened = false) {
       sub: [h("span", {}, `${svc(d.request.name)} · requested ${day(d.request.request_date)}`),
         d.draft?.decision ? h("span", { class: "toolbar" }, h("span", { class: "small" }, "Claude's draft:"), chip(d.draft.decision)) : null,
         d.test_case ? h("span", { class: "chip none" }, icon("beaker"), "Test case") : null],
-      actions: [btnIcon("printer", "Print or save as PDF", { href: `#/print/${id}` })] }),
+      actions: [d.draft?.answers ? btnIcon("download", "Export as FHIR", { href: `/api/packets/${encodeURIComponent(id)}/questionnaire-response`,
+        download: `packet-${id}.json`, title: "A FHIR QuestionnaireResponse (Da Vinci DTR shape), for a payer or EHR" }) : null,
+      btnIcon("printer", "Print or save as PDF", { href: `#/print/${id}` })] }),
     h("div", { class: "case-layout" }, main, packetSide(d)));
   if (d.queue) pollTimer = setTimeout(() => showPacket(id).catch(() => {}), 4000);
 }
@@ -1024,6 +1052,8 @@ async function showPolicy(cpt, version) {
     pageHead({ back: ["#/policies", "Coverage policies"], title: svc(p.service),
       sub: [h("span", {}, `Procedure code ${p.cpt} · version ${v.version}`), versionChip(v, v.active)],
       actions: [
+        btnIcon("download", "FHIR Questionnaire", { href: `/api/policies/${encodeURIComponent(cpt)}/${version}/questionnaire`,
+          download: `questionnaire-${cpt}-v${version}.json`, title: "This version as a FHIR Questionnaire (Da Vinci DTR shape)" }),
         isDraft && can("edit_policy") ? btnIcon("pencil", "Edit draft", { href: `#/policy-edit/${cpt}` }) : null,
         isDraft && can("edit_policy") ? btnIcon("trash", "Discard", { class: "danger", onclick: () => act("discard",
           "The draft stays in the version history.", "Discard draft", true) }) : null,
@@ -1248,6 +1278,9 @@ async function showEval() {
       h("p", { class: "muted small" }, `${modelName(r.model)} · saved ${when(r.saved)}`),
       h("div", { class: "big" }, pct(r.answers.accuracy)),
       h("p", { class: "small" }, `${r.answers.correct} of ${r.answers.total} answers right · decisions ${r.decisions.correct} of ${r.decisions.total} (${pct(r.decisions.accuracy)})`),
+      r.usage ? h("p", { class: "muted small" }, `Claude's time ${plural(Math.round(r.usage.seconds / 60), "minute")} in all · ` +
+        `${num(r.usage.input_tokens)} tokens in, ${num(r.usage.output_tokens)} out` +
+        (r.usage.cost_usd != null ? ` · $${Number(r.usage.cost_usd).toFixed(2)} at API prices` : "")) : null,
       h("p", { class: "muted small" }, `Answers with citation problems: ${r.answers_with_citation_problems}` +
         ((r.failed || []).length ? ` · Claude failed on ${plural(r.failed.length, "case")}` : "") +
         ((r.not_run || []).length ? ` · ${plural(r.not_run.length, "case")} not reached` : "") +

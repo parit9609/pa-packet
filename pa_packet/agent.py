@@ -101,7 +101,7 @@ def _ollama_chat(body, deadline):
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=max(deadline - time.time(), 1)) as resp:
-            return json.load(resp)["message"]
+            return json.load(resp)  # the reply in "message", with its token counts
     except TimeoutError:
         raise ModelGaveUp(f"no final reply within {LOCAL_MINUTES} minutes") from None
     except urllib.error.HTTPError as err:
@@ -120,13 +120,17 @@ async def _turns(client, request_id, name, first_criterion):
              for t in (await client.list_tools()).tools]
     messages = [{"role": "system", "content": client.instructions or ""},
                 {"role": "user", "content": PROMPT.format(request_id=request_id, first=first_criterion)}]
+    usage = {"input_tokens": 0, "output_tokens": 0}
     for turn in range(1, LOCAL_TURNS + 1):
         body = {"model": name, "messages": messages, "tools": tools, "stream": False, "options": LOCAL_OPTIONS,
                 "keep_alive": "30m"}
-        reply = await asyncio.to_thread(_ollama_chat, body, deadline)
+        out = await asyncio.to_thread(_ollama_chat, body, deadline)
+        usage["input_tokens"] += out.get("prompt_eval_count") or 0
+        usage["output_tokens"] += out.get("eval_count") or 0
+        reply = out["message"]
         messages.append(reply)
         if not reply.get("tool_calls"):
-            return {"result": reply.get("content") or "", "num_turns": turn}
+            return {"result": reply.get("content") or "", "num_turns": turn, "usage": usage, "total_cost_usd": 0}
         for call in reply["tool_calls"]:
             fn = call.get("function") or {}
             args = fn.get("arguments") if isinstance(fn.get("arguments"), dict) else {}
@@ -164,6 +168,16 @@ def draft_policy(text, model=DEFAULT_MODEL):
     return reply
 
 
+def usage_of(out):
+    """Tokens and cost of one run, from `claude -p --output-format json` or the local loop. Input counts the prompt
+    cache too. cost_usd is what the run would cost at API prices, as Claude Code works it out: the plan is not billed
+    per packet. A local model costs nothing."""
+    u = out.get("usage") or {}
+    return {"input_tokens": sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens",
+                                                        "cache_creation_input_tokens")),
+            "output_tokens": u.get("output_tokens") or 0, "cost_usd": out.get("total_cost_usd")}
+
+
 def fill_packet(request_id, model=DEFAULT_MODEL):
     """Claude's answer to every policy criterion, each re-checked here, and the decision they lead to.
     An answer whose citations fail the check counts as insufficient in the decision."""
@@ -178,7 +192,7 @@ def fill_packet(request_id, model=DEFAULT_MODEL):
                          "seconds": round(time.time() - started)}
     if mcp_server.get_policy(request_id)["version"] != policy["version"]:
         raise AgentError("A new version of the policy was approved while Claude was drafting. Ask again.")
-    result |= {"turns": out.get("num_turns"), "seconds": round(time.time() - started)}
+    result |= {"turns": out.get("num_turns"), "seconds": round(time.time() - started), "usage": usage_of(out)}
     try:
         reply = parse_reply(out.get("result") or "")
     except ValueError as err:

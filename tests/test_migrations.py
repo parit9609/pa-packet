@@ -1,5 +1,5 @@
-"""The Alembic migrations in migrations/versions/, run on a test database: 0001 is safe on a database the app has
-already made its tables in, and on one without them it makes tables the app works with. Needs the venv."""
+"""The Alembic migrations in migrations/versions/, run on a test database: they are safe on a database the app has
+already made its tables in, and on one without them they make tables the app works with. Needs the venv."""
 import importlib.util
 import json
 import tempfile
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import testdb
 
-from pa_packet import agent, db, evaluation, policies
+from pa_packet import agent, db, evaluation, jobs, policies
 
 ROOT = Path(__file__).resolve().parent.parent
 READY = importlib.util.find_spec("alembic")
@@ -31,14 +31,23 @@ class MigrationTests(unittest.TestCase):
             "SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public'" if db.DATABASE_URL
             else "SELECT name AS t FROM sqlite_master WHERE type = 'table'")}
 
-    def test_0001_on_a_database_that_already_has_the_tables(self):
+    def test_on_a_database_that_already_has_the_tables(self):
         self.alembic("upgrade", "head")
-        self.assertEqual(db.query("SELECT version_num FROM alembic_version"), [{"version_num": "0001"}])
+        self.assertEqual(db.query("SELECT version_num FROM alembic_version"), [{"version_num": "0002"}])
 
-    def test_0001_makes_the_tables_the_app_uses_and_downgrade_drops_them(self):
+    def test_0002_makes_the_queue_and_downgrade_drops_it(self):
+        self.alembic("upgrade", "head")
+        self.alembic("downgrade", "0001")
+        self.assertNotIn("jobs", self.tables())
+        self.assertIn("drafts", self.tables())
+        self.alembic("upgrade", "head")
+        self.assertTrue(jobs.add("r-1", "sam"))
+        self.assertFalse(jobs.add("r-1", "sam"))  # the unique index on open jobs came back too
+
+    def test_the_migrations_make_the_tables_the_app_uses_and_downgrade_drops_them(self):
         self.alembic("upgrade", "head")
         self.alembic("downgrade", "base")
-        self.assertFalse(set(db.APP_TABLES) & self.tables())
+        self.assertFalse((set(db.APP_TABLES) | {"jobs"}) & self.tables())
         self.assertIn("users", self.tables())  # older than Alembic: left alone
         self.alembic("upgrade", "head")
         self.assertLessEqual(set(db.APP_TABLES), self.tables())

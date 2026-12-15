@@ -112,6 +112,17 @@ class AgentTests(FakeClaude):
         self.assertEqual(r["decision"], "needs_more_information")  # both count as insufficient, never as met
         self.assertEqual((r["model"], r["policy"], r["turns"]), ("sonnet", {"cpt": "72148", "version": 1}, 7))
 
+    def test_tokens_and_cost_are_kept_with_the_draft(self):
+        reply = {"type": "result", "is_error": False, "result": json.dumps(GOOD), "num_turns": 7, "total_cost_usd": 0.084,
+                 "usage": {"input_tokens": 12, "cache_read_input_tokens": 40000, "cache_creation_input_tokens": 9000,
+                           "output_tokens": 1500}}
+        with self.fake_claude(done(reply)):
+            r = self.agent.fill_packet("ServiceRequest/c01-mri")
+        self.assertEqual(r["usage"], {"input_tokens": 49012, "output_tokens": 1500, "cost_usd": 0.084})
+        with self.fake_claude(claude_says(json.dumps(GOOD))):  # an older Claude Code that reports neither
+            self.assertEqual(self.agent.fill_packet("ServiceRequest/c01-mri")["usage"],
+                             {"input_tokens": 0, "output_tokens": 0, "cost_usd": None})
+
     def test_a_clean_reply_meets_the_policy(self):
         with self.fake_claude(claude_says(json.dumps(GOOD))):
             self.assertEqual(self.agent.fill_packet("ServiceRequest/c01-mri")["decision"], "meets_criteria")
@@ -207,8 +218,9 @@ class LocalModelTests(unittest.TestCase):
 
         def chat(body, deadline):
             self.sent.append(json.loads(json.dumps(body)))  # a copy: the messages list grows afterwards
-            return replies.pop(0) if replies else {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "get_request", "arguments": {"request_id": "ServiceRequest/r1-mri"}}}]}
+            return {"message": replies.pop(0) if replies else {"role": "assistant", "content": "", "tool_calls": [
+                {"function": {"name": "get_request", "arguments": {"request_id": "ServiceRequest/r1-mri"}}}]},
+                "prompt_eval_count": 1000, "eval_count": 50}
         return mock.patch.object(self.agent, "_ollama_chat", chat)
 
     def test_the_same_tools_and_the_same_check(self):
@@ -229,6 +241,7 @@ class LocalModelTests(unittest.TestCase):
         self.assertEqual(json.loads(tool_replies[0]["content"])["cpt"], "72148")  # what the MCP tool returned
         self.assertIn("Unknown tool: read_file", tool_replies[1]["content"])  # no file tools here either
         self.assertEqual((r["model"], r["turns"]), ("ollama:qwen2.5:7b", 3))
+        self.assertEqual(r["usage"], {"input_tokens": 3000, "output_tokens": 150, "cost_usd": 0})  # every turn counts
         self.assertEqual(r["answers"]["pain_duration"]["problems"], ["cited record does not exist: Condition/made-up"])
         self.assertEqual(r["decision"], "needs_more_information")  # a made-up citation never counts as met
 

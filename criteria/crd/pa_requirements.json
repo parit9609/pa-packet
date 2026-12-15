@@ -1,0 +1,19 @@
+{
+ "note": "Demo rules for the CRD-style \"is prior authorization needed?\" check (pa_packet/crd.py), written for the synthetic patients. Not any insurer's real list. Before real use, replace them with each insurer's published prior-authorization list for each procedure code, and say in source where each rule came from. The first rule that matches the insurer (as named on the patient's claims) and the procedure code wins; * matches any. Optional: reviewed_by, the company that reviews the request for the insurer when its list names one.",
+ "rules": [
+  {
+   "payer": "NO_INSURANCE",
+   "cpt": "*",
+   "pa_needed": "no",
+   "why": "The patient's newest claim has no insurer (self-pay), so there is no insurer to ask for prior authorization.",
+   "source": "Demo rule: no insurer, no prior authorization."
+  },
+  {
+   "payer": "*",
+   "cpt": "*",
+   "pa_needed": "yes",
+   "why": "Demo default: every insurer is taken to require prior authorization for a service that has a coverage policy here.",
+   "source": "Demo rule, not an insurer's list."
+  }
+ ]
+}

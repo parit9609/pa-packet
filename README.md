@@ -132,12 +132,21 @@ Roles, checked by the server on every request:
   stays valid.
 - A packet cannot be approved if the chart changed after Claude drafted it, or if a newer version of
   the policy was approved since; ask Claude to redraft.
-  Claude drafts one packet at a time, in order.
+- **Drafting queue:** "Ask Claude to draft" puts the packet in the `jobs` table and returns at once; the page
+  shows its place in the queue and updates by itself. A worker thread in the app drafts one packet at a time,
+  in the order asked. The queue is in the database, so a restart loses nothing: a draft cut off by a restart
+  (its worker stopped renewing its 2-minute lease) is queued again, up to 3 tries. A Claude failure (usage
+  limit, timeout) is shown on the packet and not retried. An idle worker looks at the table only once an hour
+  (a request in the same app wakes it at once), so a hosted database such as Neon can sleep.
+- **Time, tokens and cost:** each draft records how long it waited and ran, Claude's turns, tokens in and out,
+  and its cost at API prices as Claude Code reports it (your plan is not billed per packet). They show on the
+  packet page and in the audit log (`agent_finished`), each job's row keeps them, and the app prints one JSON
+  line per draft to its log. Each evaluation run adds them up.
 - When the person approving also entered that patient's chart, the audit log says so.
 - Synthetic data only: the app asks you to confirm every new patient is made up.
 
 It needs the FHIR server running. Its database is `output/app.db` (SQLite), or Postgres when the app runs in
-Docker (below). Seven tables:
+Docker (below). Eight tables:
 
 | Table | Holds |
 |---|---|
@@ -146,9 +155,10 @@ Docker (below). Seven tables:
 | `drafts` | every agent result: drafts asked for on a packet's page (run `app`) and each evaluation run's answers |
 | `eval_runs` | each evaluation run's score |
 | `test_cases` | test cases marked in the app (the 69 in `eval/cases.json` stay in the repo) |
+| `jobs` | the drafting queue: each draft asked for, its state, and its wait, run time, tokens and cost |
 
-Schema changes are Alembic migrations, one script each in `migrations/versions/`; `0001` adds the four tables
-listed above besides `users`, `sessions` and `audit`, which came before Alembic. The app still makes any missing table when it starts, so a new database
+Schema changes are Alembic migrations, one script each in `migrations/versions/`; `0001` adds `policy_versions`,
+`drafts`, `eval_runs` and `test_cases`, and `0002` adds `jobs`. `users`, `sessions` and `audit` came before Alembic. The app still makes any missing table when it starts, so a new database
 works at once; run the migrations on each existing database after pulling a change:
 
     .venv/Scripts/alembic upgrade head                 # the venv app's output/app.db (or DATABASE_URL if set)
@@ -274,6 +284,32 @@ conservative_care is met)`.
   `docker compose --profile local-model up -d ollama` and run the script with `docker compose exec app`. It scored 30% of answers and 22% of
   decisions against Claude's 100%, so the app keeps using Claude ([results](docs/eval_results.md)).
 
+## Is prior authorization needed? FHIR export (CRD and DTR shapes)
+Two steps from the Da Vinci prior-authorization guides that CMS-0057-F points payers to, built only as far as a
+synthetic demo needs.
+
+- **Coverage check (CRD-style):** each packet's page shows whether the patient's insurer needs prior
+  authorization for the order. The insurer is the one on the patient's newest claim on or before the request
+  date (Synthea's patients have claims, not Coverage records). The answer comes from the first matching rule in
+  `criteria/crd/pa_requirements.json`. When it says not needed (the 3 self-pay test patients), the app drafts
+  only after you confirm "Draft anyway", since that packet would be wasted work. When the patient has no claims,
+  the answer is unknown and drafting is allowed. "Download the CRD reply" gives the check as a CRD service
+  would answer an EHR at order-sign (CDS Hooks): a card, and the order with the coverage-information extension.
+- **The rules are made up.** The two shipped rules say that self-pay needs no authorization and that every
+  insurer needs it for a service with a policy here. They are not any insurer's real list. Replace them with
+  each insurer's published list before any real use, and fill in `source` for every rule.
+- **FHIR Questionnaire (DTR-style):** "FHIR Questionnaire" on a policy version downloads it as a FHIR R4
+  Questionnaire. Each criterion becomes a group: the policy's words for met, not met and insufficient, then the
+  answer, the cited records and why. A last question holds the outcome under the approval rule.
+- **FHIR export of a packet:** "Export as FHIR" on a packet downloads it as the QuestionnaireResponse that
+  answers that questionnaire. It holds each answer as reviewed (or Claude's, insufficient where its citations
+  failed the check), the cited records that passed and the reasons, and is completed once the packet is
+  approved. Each export goes into the audit log. The HAPI server finds no errors in either resource, including
+  the response checked against its questionnaire (`tests/test_dtr.py`).
+- **Not built:** a live CDS Hooks endpoint an EHR can call (it needs the EHR's signed tokens), CQL pre-fill
+  rules, SMART launch, `$questionnaire-package`, PAS submission, and testing with the Inferno test kits. The
+  questionnaires use `http://example.org/pa-packet/...` addresses: no real server serves them.
+
 ## Safety (Phase 4)
 - **Two-step sign-in:** on My account, anyone can turn on codes from an authenticator app (Google
   Authenticator, Microsoft Authenticator, 1Password and the like): add the setup key shown, then type a
@@ -334,12 +370,17 @@ conservative_care is met)`.
   ruff, mypy and pip-audit on every push; the tests on Postgres; the hand labels replayed through the pipeline
 - [x] Local model: Qwen 2.5 7B through Ollama on the 69 cases, same tools and checks: 78/260 answers, 15/69
   decisions, against 260/260 for Sonnet and Opus. Not promoted; Claude stays the reference ([results](docs/eval_results.md))
+- [x] Drafting queue in the database: a restart loses nothing, and each draft records its wait, run time, tokens
+  and cost
+- [x] CRD-style "is prior authorization needed?" check (demo rules) and DTR-style FHIR Questionnaire and
+  QuestionnaireResponse export
 - [ ] Week 9: feedback from 3 to 5 practitioners
 - [ ] Week 10: demo video and write-up
 
 ## Layout
 - `pa_packet/` code
-- `criteria/` the shipped coverage rules as JSON (composites of public guidelines, not a real payer policy)
+- `criteria/` the shipped coverage rules as JSON (composites of public guidelines, not a real payer policy); `crd/`
+  the made-up rules for the "is prior authorization needed?" check
 - `eval/` hand-labeled test cases
 - `scripts/` builds and loads the test patients, checks the MCP server, runs the eval
 - `web/` the app's pages

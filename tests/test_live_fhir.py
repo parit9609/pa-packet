@@ -83,6 +83,21 @@ class LiveChartTests(unittest.TestCase):
 
         packets = {p["id"]: p for p in self.client.get("/api/packets").json()["packets"]}
         self.assertEqual(packets[req.split("/")[1]]["status"], "no_draft")
+
+        # the coverage check reads the insurer off the newest claim on or before the request date
+        packet = lambda: self.client.get(f"/api/packets/{req.split('/')[1]}").json()  # noqa: E731
+        self.assertEqual((packet()["coverage"]["pa_needed"], packet()["coverage"]["payer"]), ("unknown", None))
+        for i, (created, payer) in enumerate((("2025-03-01", "NO_INSURANCE"), ("2026-06-01", "Aetna"),
+                                              ("2026-12-20", "Cigna Health"))):  # the last is after the request
+            eob = {"resourceType": "ExplanationOfBenefit", "id": f"{pid}-eob{i}", "status": "active", "use": "claim",
+                   "type": {"coding": [{"system": "http://terminology.hl7.org/CodeSystem/claim-type", "code": "professional"}]},
+                   "patient": {"reference": f"Patient/{pid}"}, "created": f"{created}T10:00:00Z",
+                   "insurer": {"display": payer}, "provider": {"display": "Test clinic"}, "outcome": "complete",
+                   "insurance": [{"focal": True, "coverage": {"display": payer}}]}
+            self.web.fhir_put(eob)
+            self.created.append(f"ExplanationOfBenefit/{eob['id']}")
+        coverage = packet()["coverage"]
+        self.assertEqual((coverage["pa_needed"], coverage["payer"], coverage["claim_date"]), ("yes", "Aetna", "2026-06-01"))
         self.assertEqual(packets[knee.split("/")[1]]["cpt"], "73721")
         found = mcp_server.search_records(req, "Procedure")["records"]
         self.assertEqual([r["id"] for r in found], [pt])

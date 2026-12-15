@@ -102,8 +102,13 @@ def score_run(cases, results):
     by_criterion, wrong, failed, not_run = {}, [], [], []
     decisions_ok = problem_answers = 0
     cites = {"given": 0, "pass_check": 0, "in_labels": 0}
+    usage = {"seconds": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": None}
     for case in cases:
         result = results.get(case["id"])
+        for k in ("input_tokens", "output_tokens", "cost_usd"):
+            if (n := ((result or {}).get("usage") or {}).get(k)) is not None:
+                usage[k] = (usage[k] or 0) + n
+        usage["seconds"] += (result or {}).get("seconds") or 0
         if result is None:
             not_run.append(case["id"])
             result = {"error": "not run: the run stopped before this case; run it again to resume"}
@@ -140,5 +145,7 @@ def score_run(cases, results):
         # records the hand label cites; the labels list the main evidence, not every record that supports it.
         "citations": cites | {f"{k}_rate": round(cites[k] / cites["given"], 3) if cites["given"] else None
                               for k in ("pass_check", "in_labels")},
+        # the runs' own time added up (two run at once, so the wall clock is shorter), tokens, API-equivalent cost
+        "usage": usage | {"cost_usd": round(usage["cost_usd"], 4) if usage["cost_usd"] is not None else None},
         "wrong": wrong,
     }

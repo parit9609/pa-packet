@@ -90,6 +90,14 @@ class PacketTests(unittest.TestCase):
         self.assertEqual(score_run([case], {"c01": got})["citations"],
                          {"given": 4, "pass_check": 3, "in_labels": 2, "pass_check_rate": 0.75, "in_labels_rate": 0.5})
 
+    def test_time_tokens_and_cost_are_added_up(self):
+        case = {"id": "c01", "approve_if": LUMBAR, "expected": {"red_flag": {"status": "not_met", "citations": []}}}
+        ran = lambda s, cost: {"seconds": s, "usage": {"input_tokens": 100, "output_tokens": 10, "cost_usd": cost}}  # noqa: E731
+        cases = [case, case | {"id": "c02"}, case | {"id": "c03"}, case | {"id": "c04"}]
+        s = score_run(cases, {"c01": ran(20, 0.05), "c02": ran(30, 0.03), "c03": {"error": "x", "error_kind": "claude"}})
+        self.assertEqual(s["usage"], {"seconds": 50, "input_tokens": 200, "output_tokens": 20, "cost_usd": 0.08})
+        self.assertIsNone(score_run(cases[:1], {"c01": {"seconds": 5}})["usage"]["cost_usd"])  # unknown, not free
+
 
 if __name__ == "__main__":
     unittest.main()

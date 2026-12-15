@@ -6,6 +6,8 @@
                              evaluation run's answers (agent.py)
     eval_runs                each evaluation run's score (evaluation.py)
     test_cases               test cases marked in the app; the 69 in eval/cases.json stay in the repo (evaluation.py)
+    jobs                     the drafting queue: each packet Claude is asked to draft, its state, and how long, how
+                             many tokens and what API-equivalent cost the run took (jobs.py)
 
 A policy, a draft, a score and a test case's labels are kept whole as JSON text, as the audit log's detail is, so
 the same SQL runs on both databases. Any process that queries first creates missing tables: the MCP server and the
@@ -37,6 +39,11 @@ CREATE INDEX IF NOT EXISTS drafts_by_packet ON drafts (packet);
 CREATE TABLE IF NOT EXISTS eval_runs (name TEXT PRIMARY KEY, model TEXT, saved_at TEXT NOT NULL, score TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS test_cases (id TEXT PRIMARY KEY, request TEXT NOT NULL, patient TEXT, summary TEXT,
     labeled_by TEXT, saved_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, packet TEXT NOT NULL, username TEXT NOT NULL, model TEXT NOT NULL,
+    state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, queued_at TEXT NOT NULL, started_at TEXT,
+    finished_at TEXT, lease_until DOUBLE PRECISION, error TEXT, usage TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_one_open ON jobs (packet) WHERE state IN ('queued', 'running');
+CREATE INDEX IF NOT EXISTS jobs_by_state ON jobs (state, queued_at);
 """
 APP_TABLES = ("policy_versions", "drafts", "eval_runs", "test_cases")  # what the app kept as files in output/ before
 SCHEMA = """
@@ -112,8 +119,8 @@ def query(sql, params=()):
             if (DATABASE_URL or str(DB)) not in _READY:
                 if not DATABASE_URL:
                     DB.parent.mkdir(parents=True, exist_ok=True)
-                found = _run("SELECT to_regclass('test_cases') AS t" if DATABASE_URL else
-                             "SELECT name AS t FROM sqlite_master WHERE name = 'test_cases'")
+                found = _run("SELECT to_regclass('jobs') AS t" if DATABASE_URL else
+                             "SELECT name AS t FROM sqlite_master WHERE name = 'jobs'")
                 if not found or found[0]["t"] is None:  # the newest table: no need to touch a database that has it
                     init_db()
                 _READY.add(DATABASE_URL or str(DB))

@@ -34,7 +34,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from pa_packet import agent, backup, db, evaluation, mcp_server, policies, records, sandbox
+from pa_packet import agent, backup, crd, db, dtr, evaluation, jobs, mcp_server, policies, records, sandbox
 from pa_packet.db import init_db, log, now, query
 from pa_packet.fhir_tools import SEARCHABLE, day, entered_in_error, main_date, name, note_text, summarize
 from pa_packet.packet import decide
@@ -282,55 +282,15 @@ def test_case_of(packet_id):
     return next((c for c in evaluation.all_cases() if evaluation.packet_of(c) == packet_id), None)
 
 
-QUEUE_LOCK = threading.Lock()
-QUEUE: list[tuple[str, str]] = []  # [(packet_id, username)] waiting for Claude
-CURRENT: dict[str, str] = {}  # {"id": packet_id} while Claude drafts it
-WORKER = {"thread": None}
-
-
-def queue_state(packet_id):
-    with QUEUE_LOCK:
-        if CURRENT.get("id") == packet_id:
-            return {"state": "drafting"}
-        waiting = [q[0] for q in QUEUE]
-        if packet_id in waiting:
-            return {"state": "queued", "ahead": waiting.index(packet_id) + bool(CURRENT)}
-    return None
-
-
-def enqueue(packet_id, username):
-    """Claude drafts one packet at a time, in the order asked, which keeps plan usage predictable."""
-    with QUEUE_LOCK:
-        if CURRENT.get("id") == packet_id or any(q[0] == packet_id for q in QUEUE):
-            return False
-        log(username, "run_agent", packet_id, model=agent.DEFAULT_MODEL)
-        QUEUE.append((packet_id, username))
-        if WORKER["thread"] is None:
-            WORKER["thread"] = threading.Thread(target=_drain, daemon=True)
-            WORKER["thread"].start()
-    return True
-
-
-def _drain():
-    while True:
-        with QUEUE_LOCK:
-            if not QUEUE:
-                CURRENT.clear()
-                WORKER["thread"] = None
-                return
-            packet_id, username = QUEUE.pop(0)
-            CURRENT["id"] = packet_id
-        try:
-            r = agent.run_case(f"ServiceRequest/{packet_id}", "app")
-            log(username, "agent_finished", packet_id, decision=r.get("decision"), error=r.get("error"))
-        except Exception as err:  # noqa: BLE001 - recorded, so people see why there is no new draft
-            log(username, "agent_finished", packet_id, error=f"{type(err).__name__}: {err}")
-
-
 # ---------- HTTP plumbing ----------
 
 def error(message, status):
     return JSONResponse({"error": message}, status_code=status)
+
+
+def download(content, filename, media_type="application/json"):
+    """JSON the browser saves as a file. filename: made only of checked IDs."""
+    return JSONResponse(content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 class RateLimit:
@@ -814,7 +774,7 @@ def list_packets(request):
         events.setdefault(e["case_id"], []).append(e)
     new, tests, locked = [], [], locked_patients()
     case_ids = {evaluation.packet_of(c) for c in evaluation.all_cases()}
-    drafts = current_drafts()
+    drafts, waiting = current_drafts(), jobs.waiting()
     for sr, p in all_requests():
         pid = sr["id"]
         draft = drafts.get(pid)
@@ -823,7 +783,7 @@ def list_packets(request):
                "date": sr.get("authoredOn", "")[:10], "test_case": pid in case_ids,
                "draft_decision": (draft or {}).get("decision"), "draft_error": (draft or {}).get("error"),
                "citation_problems": sum(bool(a["problems"]) for a in ((draft or {}).get("answers") or {}).values()),
-               "status": status_label(draft, review_state(events.get(pid, []), draft)), "queue": queue_state(pid)}
+               "status": status_label(draft, review_state(events.get(pid, []), draft)), "queue": waiting.get(pid)}
         (tests if row["test_case"] else new).append(row)
     new.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
     return {"packets": new + sorted(tests, key=lambda r: r["id"])}
@@ -852,8 +812,8 @@ def get_packet(request):
     return {
         "id": pid, "request": req, "patient": patient_view(patient), "policy": policy,
         "current_policy_version": current["version"], "test_case": case,
-        "draft": draft, "review": review, "queue": queue_state(pid), "removed": entered_in_error(sr),
-        "stale": staleness(draft, req["patient"]),
+        "draft": draft, "review": review, "queue": jobs.waiting().get(pid), "removed": entered_in_error(sr),
+        "stale": staleness(draft, req["patient"]), "coverage": crd.check(sr, current["cpt"]),
         "records": cited_records(cited + labelled, req["patient"], day(req["request_date"])),
         "audit": [e | {"detail": json.loads(e["detail"])} for e in reversed(events)]}
 
@@ -939,13 +899,50 @@ def decide_packet(request, body):
 
 
 def run_agent(request, body):
+    """Queue a draft (jobs.py). When the coverage check says no prior authorization is needed, only with
+    anyway: true, since that draft would be wasted work."""
     pid = packet_id_or_none(request)
     sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
-    if sr is None or not mcp_server.request_policy(sr) or entered_in_error(sr):
+    policy = mcp_server.request_policy(sr) if sr else None
+    if policy is None or entered_in_error(sr):
         return error("No such packet.", 404)
-    if not enqueue(pid, request.state.user["username"]):
+    coverage, anyway = crd.check(sr, policy["cpt"]), body.get("anyway") is True
+    if coverage["pa_needed"] == "no" and not anyway:
+        return error(f"The coverage check says no prior authorization is needed: {coverage['why']} "
+                     "Draft anyway only if you know the insurer needs one.", 409)
+    if not jobs.add(pid, request.state.user["username"], pa_needed=coverage["pa_needed"], payer=coverage["payer"],
+                    **({"anyway": True} if anyway and coverage["pa_needed"] == "no" else {})):
         return error("This packet is already waiting for Claude or being drafted.", 409)
-    return {"queue": queue_state(pid)}
+    return {"queue": jobs.waiting().get(pid)}
+
+
+def packet_or_404(request):
+    """The packet's order and its policy in force, or (None, None)."""
+    pid = packet_id_or_none(request)
+    sr = mcp_server._read(f"ServiceRequest/{pid}") if pid else None
+    policy = mcp_server.request_policy(sr) if sr and not entered_in_error(sr) else None
+    return (sr, policy) if policy else (None, None)
+
+
+def coverage_check(request):
+    """The coverage check as a CRD service would answer an EHR (CDS Hooks), to download."""
+    sr, policy = packet_or_404(request)
+    if sr is None:
+        return error("No such packet.", 404)
+    reply = crd.cds_hooks(sr, crd.check(sr, policy["cpt"]), dtr.canonical(policy["cpt"], policy["version"]))
+    return download(reply, f"coverage-check-{sr['id']}.json")
+
+
+def export_packet(request):
+    """The packet as a FHIR QuestionnaireResponse (dtr.py), to download; recorded in the audit log."""
+    sr, policy = packet_or_404(request)
+    draft = current_draft(sr["id"]) if sr else None
+    if not draft or not draft.get("answers"):
+        return error("There is no draft to export yet.", 404)
+    review = review_state(packet_events(sr["id"]), draft)
+    log(request.state.user["username"], "export_packet", sr["id"], draft=draft["id"], format="QuestionnaireResponse")
+    return download(dtr.response(sr["id"], draft_policy(draft) or policy, draft, review, sr["subject"]["reference"]),
+                    f"packet-{sr['id']}.json", "application/fhir+json")
 
 
 # ---------- test cases and evaluation runs ----------
@@ -1072,6 +1069,15 @@ def list_policies(request):
                     "draft": next((v["version"] for v in vs if v["status"] == "draft"), None),
                     "versions": [policy_meta(v) for v in vs]})
     return {"policies": out}
+
+
+def policy_questionnaire(request):
+    """A policy version as a FHIR Questionnaire (dtr.py), to download."""
+    v = policies.get(request.path_params["cpt"], request.path_params["version"])
+    if v is None:
+        return error("No such policy version.", 404)
+    return download(dtr.questionnaire(v), f"questionnaire-{v['policy']['cpt']}-v{v['version']}.json",
+                    "application/fhir+json")
 
 
 def get_policy_version(request):
@@ -1223,8 +1229,10 @@ async def lifespan(app):
     backup.import_old_files()
     stop = threading.Event()
     threading.Thread(target=auto_backup, args=(stop,), daemon=True, name="auto-backup").start()
+    threading.Thread(target=jobs.work, args=(stop,), daemon=True, name="drafting").start()
     yield
     stop.set()
+    jobs.WAKE.set()
 
 
 app = Starlette(
@@ -1252,11 +1260,14 @@ app = Starlette(
         api("/api/packets/{packet}/review", review_answer, "review", "POST"),
         api("/api/packets/{packet}/decision", decide_packet, "review", "POST"),
         api("/api/packets/{packet}/run", run_agent, "draft", "POST"),
+        api("/api/packets/{packet}/coverage-check", coverage_check),
+        api("/api/packets/{packet}/questionnaire-response", export_packet),
         api("/api/packets/{packet}/test-case", label_test_case, "review", "POST"),
         api("/api/packets/{packet}/test-case/remove", remove_test_case, "review", "POST"),
         api("/api/policies", list_policies), api("/api/policies", save_policy, "edit_policy", "POST"),
         api("/api/policies/from-text", policy_from_text, "edit_policy", "POST"),
         api("/api/policies/{cpt}/{version:int}", get_policy_version),
+        api("/api/policies/{cpt}/{version:int}/questionnaire", policy_questionnaire),
         api("/api/policies/{cpt}/{version:int}/approve", approve_policy, "approve_policy", "POST"),
         api("/api/policies/{cpt}/{version:int}/discard", discard_policy, "edit_policy", "POST"),
         api("/api/eval", eval_runs), api("/api/eval/start", start_eval, "run_eval", "POST"),

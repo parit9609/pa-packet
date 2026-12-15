@@ -309,6 +309,52 @@ class WebTests(unittest.TestCase):
         self.assertTrue(finished["stopped"])
         self.assertEqual(len(self.client.get("/api/eval").json()["cases"]), n)
 
+    def order(self, payer):
+        """The FHIR server, with packet c01-mri ordered for case c01's patient, whose newest claim is from payer."""
+        sr = {"resourceType": "ServiceRequest", "id": "c01-mri", "status": "active", "intent": "order",
+              "subject": {"reference": PATIENT}, "authoredOn": "2026-12-01",
+              "code": {"coding": [{"system": "http://www.ama-assn.org/go/cpt", "code": "72148"}]}}
+        eob = {"resourceType": "Bundle", "entry": [{"resource": {"resourceType": "ExplanationOfBenefit",
+                                                                 "created": "2026-01-27", "insurer": {"display": payer}}}]}
+        return mock.patch.multiple(self.web.mcp_server, _read=lambda ref: sr, _get=lambda path: eob)
+
+    def test_drafts_are_queued_after_the_coverage_check(self):
+        run = lambda body=None: self.client.post("/api/packets/c01-mri/run", json=body or {})  # noqa: E731
+        self.login("sam")
+        with self.order("Aetna"):
+            r = run()
+            self.assertEqual((r.status_code, r.json()["queue"]), (200, {"state": "queued", "ahead": 0}))
+            self.assertEqual(run().status_code, 409)  # already waiting
+        asked = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'run_agent'")[-1]["detail"])
+        self.assertEqual((asked["pa_needed"], asked["payer"], asked["model"]), ("yes", "Aetna", "sonnet"))
+        self.assertEqual(self.web.jobs.waiting(), {"c01-mri": {"state": "queued", "ahead": 0}})  # in the database
+        self.web.query("UPDATE jobs SET state = 'done'")
+        with self.order("NO_INSURANCE"):
+            r = run()
+            self.assertEqual(r.status_code, 409)  # self-pay: a packet would be wasted work...
+            self.assertIn("no prior authorization is needed", r.json()["error"])
+            self.assertEqual(run({"anyway": True}).status_code, 200)  # ...unless a person says to draft anyway
+        asked = json.loads(self.web.query("SELECT detail FROM audit WHERE action = 'run_agent'")[-1]["detail"])
+        self.assertEqual((asked["pa_needed"], asked["anyway"]), ("no", True))
+
+    def test_fhir_exports(self):
+        self.login("val")  # a viewer may download
+        q = self.client.get("/api/policies/72148/1/questionnaire")
+        self.assertEqual((q.status_code, q.headers["content-type"], q.json()["resourceType"]),
+                         (200, "application/fhir+json", "Questionnaire"))
+        self.assertIn('attachment; filename="questionnaire-72148-v1.json"', q.headers["content-disposition"])
+        self.assertEqual(self.client.get("/api/policies/72148/9/questionnaire").status_code, 404)
+        with self.order("Aetna"):
+            r = self.client.get("/api/packets/c01-mri/questionnaire-response")
+            self.assertEqual((r.status_code, r.json()["status"], r.json()["basedOn"]),
+                             (200, "in-progress", [{"reference": "ServiceRequest/c01-mri"}]))
+            crd = self.client.get("/api/packets/c01-mri/coverage-check").json()
+            self.assertEqual(crd["cards"][0]["summary"], "Prior authorization needed (Aetna)")
+        export = self.web.query("SELECT username, detail FROM audit WHERE action = 'export_packet'")
+        self.assertEqual((export[0]["username"], json.loads(export[0]["detail"])["draft"]), ("val", self.draft))
+        with mock.patch.object(self.web.mcp_server, "_read", lambda ref: None):
+            self.assertEqual(self.client.get("/api/packets/c01-mri/questionnaire-response").status_code, 404)
+
     def test_a_draft_from_the_packet_page_beats_a_newer_evaluation_draft(self):
         draft = json.dumps({"answers": ANSWERS, "decision": "meets_criteria"})
         self.web.agent.save("eval-0", "c01-mri", json.dumps({"error": "usage limit", "error_kind": "claude"}),

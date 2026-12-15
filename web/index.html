@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0e7490">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
   <meta name="description" content="PA-Packet drafts prior-authorization packets with Claude, links every answer to the record behind it, and leaves the decision to a person. A research demo with synthetic patients.">
   <title>PA-Packet · Prior-authorization packets with the evidence attached</title>
-  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/static/fonts/atkinson-hyperlegible-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="landing">
@@ -15,7 +15,7 @@
   <header class="site-header">
     <div class="wrap">
       <a class="brand" href="/">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         PA-Packet
       </a>
       <nav aria-label="Main">
@@ -23,7 +23,7 @@
         <a href="#features">Features</a>
         <a href="#safeguards">Safeguards</a>
         <a href="#faq">Questions</a>
-        <a class="btn primary" href="/login">Sign in</a>
+        <a class="btn primary small" href="/login">Sign in</a>
       </nav>
     </div>
   </header>
@@ -31,15 +31,14 @@
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap">
-        <div>
+        <div class="hero-copy">
           <span class="pill"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>Research demo — synthetic data only</span>
           <h1 id="hero-title">Prior-authorization packets, <em>with the evidence attached.</em></h1>
           <p class="lede">PA-Packet reads a patient's chart against an insurer's coverage rules, drafts an answer to every rule with
             Claude, and links each answer to the record behind it. A reviewer checks every answer before a packet moves.</p>
           <div class="actions">
-            <a class="btn primary" href="/login">Sign in to review packets
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-            <a class="btn" href="#how">See how it works</a>
+            <a class="btn primary" href="/login">Sign in to review packets</a>
+            <a class="text-link" href="#how">See how it works<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
           </div>
           <ul class="assurances">
             <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>Every answer cites its evidence</li>
@@ -47,7 +46,7 @@
             <li><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>A person approves every packet</li>
           </ul>
         </div>
-
+        <div class="hero-stage">
         <figure class="mock" aria-labelledby="mock-caption">
           <div class="mock-bar">
             <div><strong>Lumbar spine MRI</strong><span class="muted">Prior-authorization packet · example patient</span></div>
@@ -88,28 +87,26 @@
           </div>
           <figcaption id="mock-caption" class="visually-hidden">An example of a drafted packet for a made-up patient: four coverage questions, each with an answer and the records that show it.</figcaption>
         </figure>
+        </div>
       </div>
     </section>
 
     <section class="band" id="how" aria-labelledby="how-title">
       <div class="wrap">
-        <div class="band-head">
+        <div class="band-head reveal">
           <h2 id="how-title">How it works</h2>
           <p>Three steps, with a person in charge of the last one.</p>
         </div>
         <ol class="steps">
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></svg></span>
+          <li class="reveal">
             <h3>Claude reads the chart</h3>
             <p>Claude reads the approved coverage policy and one patient's records through read-only tools. It cannot change a record or send anything.</p>
           </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>
+          <li class="reveal">
             <h3>Every answer has a receipt</h3>
             <p>Each “met” or “not met” links to the records that show it. Code checks every link: the record must exist and belong to this patient. Missing evidence means “insufficient”.</p>
           </li>
-          <li>
-            <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg></span>
+          <li class="reveal">
             <h3>A person decides</h3>
             <p>A reviewer opens the evidence, confirms or changes each answer, then approves the packet or sends it back. Every step goes into the activity log.</p>
           </li>
@@ -119,37 +116,37 @@
 
     <section class="band alt" id="features" aria-labelledby="features-title">
       <div class="wrap">
-        <div class="band-head">
-          <h2 id="features-title">Built for the person who signs off</h2>
+        <div class="band-head reveal">
+          <h2 id="features-title">Built for the person who signs off.</h2>
           <p>Everything a reviewer needs to check an answer is one click away, and nothing happens out of sight.</p>
         </div>
         <div class="features">
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
             <h3>Evidence you can open</h3>
             <p>Open any cited record in place: the visit, the therapy dates, the full doctor's note, and how long before the request each one was.</p>
           </div>
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
             <h3>Citations checked by code</h3>
             <p>A citation to a record that does not exist, belongs to someone else or was removed is flagged before anyone reviews the answer.</p>
           </div>
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
             <h3>Versioned coverage policies</h3>
             <p>Rules are written from public insurer policies with the source sentence quoted. An admin approves each version, and every packet keeps the version it was judged under.</p>
           </div>
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
             <h3>A complete activity log</h3>
             <p>Sign-ins, chart changes, Claude runs, reviews and decisions are recorded in a log that cannot be edited or deleted.</p>
           </div>
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg></span>
             <h3>Measured, not assumed</h3>
             <p>Claude's answers are scored against 69 hand-labelled test cases, and any packet can become a new test case.</p>
           </div>
-          <div class="feature">
+          <div class="feature reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
             <h3>Careful with access</h3>
             <p>Separate roles for staff, reviewers and viewers, optional two-step sign-in, and a daily backup of everything the app keeps.</p>
@@ -160,22 +157,22 @@
 
     <section class="band safeguards" id="safeguards" aria-labelledby="safeguards-title">
       <div class="wrap">
-        <div class="band-head">
-          <h2 id="safeguards-title">Three rules it never breaks</h2>
+        <div class="band-head reveal">
+          <h2 id="safeguards-title">Three rules it never breaks.</h2>
           <p>Built in, checked by code, and measured on every evaluation run.</p>
         </div>
         <ol class="rules">
-          <li>
+          <li class="reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
             <h3>Every “met” or “not met” cites a record</h3>
             <p>No citation, no answer.</p>
           </li>
-          <li>
+          <li class="reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg></span>
             <h3>Missing evidence means “insufficient”</h3>
             <p>It never guesses to fill a gap.</p>
           </li>
-          <li>
+          <li class="reveal">
             <span class="tile"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg></span>
             <h3>Nothing moves without a person</h3>
             <p>A reviewer approves every packet. This demo sends nothing to an insurer.</p>
@@ -186,7 +183,7 @@
 
     <section class="band" id="faq" aria-labelledby="faq-title">
       <div class="wrap">
-        <div class="band-head">
+        <div class="band-head reveal">
           <h2 id="faq-title">Questions</h2>
         </div>
         <div class="faq">
@@ -212,13 +209,10 @@
 
     <section class="band tight" aria-labelledby="cta-title">
       <div class="wrap">
-        <div class="cta">
-          <div>
-            <h2 id="cta-title">Ready to review a packet?</h2>
-            <p>Sign in with the account your administrator gave you.</p>
-          </div>
-          <a class="btn" href="/login">Sign in
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
+        <div class="cta reveal">
+          <h2 id="cta-title">Ready to review a packet?</h2>
+          <p>Sign in with the account your administrator gave you.</p>
+          <a class="btn primary" href="/login">Sign in</a>
         </div>
       </div>
     </section>
@@ -228,7 +222,7 @@
     <div class="wrap">
       <div>
         <a class="brand" href="/">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="8" fill="#0e7490"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           PA-Packet
         </a>
         <p>Research demo — synthetic data only. Not medical or billing advice; there is no real patient data. The coverage rules are a composite of public guidelines, not a real insurer's policy.</p>

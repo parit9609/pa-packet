@@ -276,9 +276,10 @@ async function api(path, body) {
 function toast(text, kind = "error") {
   const t = h("div", { class: `toast ${kind}`, role: kind === "error" ? "alert" : "status" },
     icon(kind === "error" ? "alert" : kind === "ok" ? "check-circle" : "info"), h("p", {}, text),
-    h("button", { class: "icon-btn", type: "button", "aria-label": "Dismiss", onclick: () => t.remove() }, icon("x", "icon sm")));
+    h("button", { class: "icon-btn", type: "button", "aria-label": "Dismiss", onclick: () => leave() }, icon("x", "icon sm")));
+  const leave = () => { t.classList.add("leaving"); setTimeout(() => t.remove(), 200); }; // leaves the way it came in
   document.getElementById("toasts").append(t);
-  setTimeout(() => t.remove(), kind === "error" ? 10000 : 5000);
+  setTimeout(leave, kind === "error" ? 10000 : 5000);
 }
 
 function confirmDialog({ title: heading, text, ok = "Continue", danger = false }) {
@@ -1618,7 +1619,6 @@ function setNav(open, focus) {
   document.body.classList.toggle("nav-open", open);
   menuButton.setAttribute("aria-expanded", String(open));
   menuButton.setAttribute("aria-label", open ? "Close menu" : "Open menu");
-  document.getElementById("scrim").hidden = !open;
   if (open) document.querySelector(".app-nav a:not([hidden])")?.focus();
   else if (focus) menuButton.focus();
 }

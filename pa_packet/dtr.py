@@ -54,7 +54,7 @@ def questionnaire(v):
             "url": canonical(p["cpt"]), "version": str(v["version"]), "name": f"PAPacket{p['cpt']}",
             "title": p["service"], "status": {"approved": "active", "draft": "draft"}.get(v["status"], "retired"),
             "experimental": True, "subjectType": ["Patient"], "date": v.get("approved_at") or v["created_at"],
-            "publisher": "PA-Packet (research demo, synthetic data only)", "description": p.get("note") or p["service"],
+            "publisher": "Chartproof (research demo, synthetic data only)", "description": p.get("note") or p["service"],
             "code": [{"system": CPT, "code": p["cpt"], "display": p["service"]}], "item": items}
 
 
@@ -89,6 +89,6 @@ def response(packet_id, policy, draft, review, patient_ref):
             "questionnaire": canonical(policy["cpt"], policy["version"]),
             "status": "completed" if decision and decision["action"] == "approve_packet" else "in-progress",
             "subject": {"reference": patient_ref}, **({"authored": authored} if authored else {}),
-            "author": {"display": f"Drafted by {draft.get('model') or 'Claude'}"
+            "author": {"display": f"Drafted by {draft.get('model') or 'Chartproof'}"
                                   + (f", reviewed by {', '.join(reviewers)}" if reviewers else "")},
             "item": items}

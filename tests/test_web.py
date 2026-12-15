@@ -389,7 +389,7 @@ class WebTests(unittest.TestCase):
         self.login("rita")
         self.assertEqual(self.client.post("/api/account/two-step", json={"password": "wrong"}).status_code, 400)
         setup = self.client.post("/api/account/two-step", json={"password": PASSWORD}).json()
-        self.assertTrue(setup["uri"].startswith("otpauth://totp/PA-Packet%3Arita?secret="))
+        self.assertTrue(setup["uri"].startswith("otpauth://totp/Chartproof%3Arita?secret="))
         confirm = lambda c: self.client.post("/api/account/two-step/confirm", json={"code": c})
         self.assertEqual(confirm("000000" if code(setup["secret"]) != "000000" else "111111").status_code, 400)
         self.assertEqual(confirm(code(setup["secret"])).status_code, 200)

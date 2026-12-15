@@ -81,6 +81,6 @@ def cds_hooks(sr, result, questionnaire, today=None):
     return {"cards": [{"uuid": str(uuid.uuid4()), "indicator": "info" if result["pa_needed"] != "unknown" else "warning",
                        "summary": (summary + payer)[:140],  # CDS Hooks: under 140 characters
                        "detail": result["why"] + (f" Reviewed by {result['reviewed_by']}." if result.get("reviewed_by") else ""),
-                       "source": {"label": "PA-Packet coverage check (demo rules, synthetic data)"}}],
+                       "source": {"label": "Chartproof coverage check (demo rules, synthetic data)"}}],
             "systemActions": [{"type": "update", "description": "Coverage information for the order",
                                "resource": order}]}

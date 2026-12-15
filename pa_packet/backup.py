@@ -258,7 +258,7 @@ def restore(path, db):
                 raise BackupError(f"This backup's accounts and audit log are in {top}, from the "
                                   f"{'SQLite' if top == 'app.db' else 'Docker (Postgres)'} setup; restore it there.")
             if ".." in n.split("/") or not (n == "backup.json" or n.startswith("fhir/") or top in (database, *OLD_FILES)):
-                raise BackupError(f"Not a PA-Packet backup: it holds {n}.")
+                raise BackupError(f"Not a Chartproof backup: it holds {n}.")
         safety = make(db, "before restore", prune=False)  # what is there now
         old = {n[4:]: (z.read(n), datetime(*z.getinfo(n).date_time).timestamp())
                for n in names if n.startswith("app/") and n.split("/")[1] in OLD_FILES}
@@ -284,7 +284,7 @@ def restore(path, db):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Back up or restore PA-Packet")
+    ap = argparse.ArgumentParser(description="Back up or restore Chartproof")
     sub = ap.add_subparsers(dest="command")
     sub.add_parser("list", help="list the backups, newest first")
     r = sub.add_parser("restore", help="put a backup back; stop the app first")

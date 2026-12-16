@@ -4,20 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#011207">
   <meta name="description" content="Chartproof drafts prior-authorization packets for lumbar spine and knee MRI, links every answer to the record behind it, and leaves the decision to a person. A research demo with synthetic patients.">
   <title>Chartproof · Prior authorization, with the evidence attached</title>
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="landing">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-header">
+  <header class="site-header on-dark">
     <div class="wrap">
-      <a class="brand" href="/">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Chartproof
-      </a>
+      <a class="brand" href="/"><img class="brand-mark" src="/static/logo.svg" alt="">Chart<span class="brand-proof">proof</span></a>
       <nav aria-label="Main">
         <a href="#why">Why it matters</a>
         <a href="#how">How it works</a>
@@ -30,11 +27,11 @@
   </header>
 
   <main id="main">
-    <section class="hero" aria-labelledby="hero-title">
+    <section class="hero on-dark" aria-labelledby="hero-title">
       <div class="wrap">
         <div class="hero-text">
           <p class="kicker"><span>Prior authorization</span><span>Imaging</span><span>FHIR R4</span></p>
-          <h1 id="hero-title">Prior authorization, with the evidence attached.</h1>
+          <h1 id="hero-title">Prior authorization, <span>with the evidence attached.</span></h1>
           <p class="lede">Chartproof reads a patient's chart against the payer's criteria for a lumbar spine or knee MRI, drafts an
             answer to every criterion, and cites the visit, therapy record or note behind each one. A reviewer checks every
             answer before a packet moves.</p>
@@ -78,7 +75,7 @@
             <figcaption id="scan-caption" class="visually-hidden">Illustration: the lumbar spine from the side, L1 to the sacrum, the region a lumbar spine MRI covers. The disc between L4 and L5 is highlighted.</figcaption>
           </figure>
 
-          <figure class="mock" aria-labelledby="mock-caption">
+          <figure class="mock on-light" aria-labelledby="mock-caption">
             <div class="mock-head">
               <div>
                 <span class="mock-kicker">Prior-authorization request</span>
@@ -129,7 +126,7 @@
             how long, when the patient was last examined and whether there are warning signs, then copying each one into the
             insurer's form.</p>
         </header>
-        <dl class="figures flush">
+        <dl class="figures bento">
           <div><dt>Prior authorizations a practice completes per physician each week, on average</dt><dd>39</dd></div>
           <div><dt>Hours a week physicians and their staff spend completing them</dt><dd>13</dd></div>
           <div><dt>Physicians who say prior authorization adds to burnout</dt><dd>89%</dd></div>
@@ -382,7 +379,7 @@
       </div>
     </section>
 
-    <section class="closing" aria-labelledby="closing-title">
+    <section class="closing on-dark" aria-labelledby="closing-title">
       <div class="wrap">
         <div>
           <h2 id="closing-title">Reviewing packets for the demo?</h2>
@@ -393,13 +390,10 @@
     </section>
   </main>
 
-  <footer class="site-footer">
+  <footer class="site-footer on-dark">
     <div class="wrap">
       <div>
-        <a class="brand" href="/">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Chartproof
-        </a>
+        <a class="brand" href="/"><img class="brand-mark" src="/static/logo.svg" alt="">Chart<span class="brand-proof">proof</span></a>
         <p>Research demo — synthetic data only. Not medical or billing advice; there is no real patient data. The coverage rules are a composite of public guidelines, not a real insurer's policy. CPT is a registered trademark of the American Medical Association.</p>
       </div>
       <nav aria-label="Footer">

@@ -1,0 +1,12 @@
+---
+description: Chartproof frontend — always follow the apple-design skill and the brand rules
+globs: ["web/**/*", "pa_packet/web.py"]
+alwaysApply: true
+---
+
+# Frontend changes
+
+Before any change to the UI (`web/`, or `ERROR_PAGE` in `pa_packet/web.py`):
+
+1. Read `.claude/skills/apple-design/SKILL.md` and follow it.
+2. Read the **Brand** section of `CLAUDE.md` (palette, tokens, `.on-dark` / `.on-light`, logo, contrast) and follow it.

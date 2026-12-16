@@ -159,6 +159,33 @@
           <p>A synthetic patient with eleven weeks of low back pain running down the left leg is referred for a lumbar MRI.
             This is what Chartproof does with the chart.</p>
         </header>
+        <div class="demo">
+          <figure>
+            <video controls preload="metadata" playsinline width="1920" height="1080" poster="/static/video/chartproof-demo.jpg" aria-describedby="demo-cap">
+              <source src="/static/video/chartproof-demo.mp4" type="video/mp4">
+              <p>Your browser cannot play this video. <a href="/static/video/chartproof-demo.mp4">Download it as MP4</a>.</p>
+            </video>
+            <figcaption id="demo-cap"><strong>Chartproof in three minutes.</strong> The problem, the five steps and what the reviewer gets, on a synthetic patient. Music only: every word is on screen, and below as text.</figcaption>
+          </figure>
+          <details class="demo-text">
+            <summary>Read the video as text<svg class="icon chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <ol>
+              <li><span class="demo-at">0:00</span><div><strong>The problem</strong><p>Before an insurer pays for an MRI, the clinic has to show it is needed. That proof is called prior authorization.</p></div></li>
+              <li><span class="demo-at">0:10</span><div><strong>The work, by hand</strong><p>For a spine or knee MRI, the clinic searches the chart for four answers: how long the pain has lasted, which treatment was tried and for how long, when the patient was last examined, and whether there are any warning signs. Then it copies each one into the insurer's form, by hand.</p></div></li>
+              <li><span class="demo-at">0:25</span><div><strong>The cost</strong><p>A practice completes 39 prior authorizations per physician each week on average, and physicians and their staff spend 13 hours a week on them. 89% of physicians say prior authorization adds to burnout, and 78% say it sometimes or often leads patients to abandon a recommended treatment (American Medical Association, 2024 Prior Authorization Physician Survey).</p></div></li>
+              <li><span class="demo-at">0:42</span><div><strong>The rules are changing</strong><p>Under CMS-0057-F, from January 2026 Medicare Advantage, Medicaid and CHIP plans must decide within 72 hours for urgent requests and 7 days for standard ones, with a specific reason for every denial. From January 2027 they must offer a Prior Authorization API built on FHIR.</p></div></li>
+              <li><span class="demo-at">0:55</span><div><strong>Chartproof</strong><p>It reads the chart against the payer's criteria, drafts an answer to every criterion, and cites the record behind each one. A reviewer checks every answer.</p></div></li>
+              <li><span class="demo-at">1:07</span><div><strong>Step 1: the order arrives</strong><p>An order for a lumbar spine MRI (CPT 72148) opens a packet under the coverage policy in force that day. A coverage check (CDS Hooks, Da Vinci CRD) first asks whether the patient's insurer needs prior authorization at all.</p></div></li>
+              <li><span class="demo-at">1:20</span><div><strong>Step 2: it reads the policy and the chart</strong><p>Through five read-only tools it searches diagnoses, visits, therapy, medicines, measurements and notes, and reads each note in full before citing it. It cannot change a record or send anything.</p></div></li>
+              <li><span class="demo-at">1:35</span><div><strong>Step 3: every criterion gets an answer</strong><p>Met, not met or insufficient, each with the records that show it. In the example, pain for six weeks or more, six weeks of physical therapy and an in-person visit are met; the red-flag criterion is not met. When the chart is silent, the answer is insufficient.</p></div></li>
+              <li><span class="demo-at">1:50</span><div><strong>Step 4: code checks every citation</strong><p>A cited record must exist, belong to this patient and not be marked entered in error. In the example, a visit marked entered in error fails the check, so that answer counts as insufficient until a person reviews it.</p></div></li>
+              <li><span class="demo-at">2:02</span><div><strong>Step 5: a reviewer decides</strong><p>The reviewer opens the progress note, confirms the drafted answer, and with 4 of 4 answers reviewed approves the packet. It is marked ready to submit; nothing is sent to an insurer. Every step goes into the activity log.</p></div></li>
+              <li><span class="demo-at">2:20</span><div><strong>What you get</strong><p>The order with its codes, request date and policy version; an answer to every criterion with its reason and records; a citation check on every record; a suggested decision from the policy's approval rule; and a printable packet with a FHIR export (Da Vinci DTR).</p></div></li>
+              <li><span class="demo-at">2:37</span><div><strong>Built for the real world</strong><p>It reads the chart from a FHIR R4 server, answers CRD through CDS Hooks and exports DTR QuestionnaireResponses. Roles are checked by the server on every request, the activity log cannot be edited or deleted, sign-in takes two steps, and everything is backed up daily.</p></div></li>
+              <li><span class="demo-at">2:47</span><div><strong>Three rules it never breaks</strong><p>Every “met” or “not met” cites a record. Missing evidence means “insufficient”. Nothing moves without a person.</p></div></li>
+            </ol>
+          </details>
+        </div>
         <div class="example">
           <ol class="flow">
             <li><span class="flow-n">01</span><div><h3>The order arrives</h3><p>An order for CPT 72148 on the patient's chart opens a packet under the coverage policy version in force that day. A coverage check first asks whether the patient's insurer needs prior authorization for it at all.</p></div></li>

@@ -1195,9 +1195,9 @@ async def policy_error(request, exc):
 
 ERROR_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>{title} · Chartproof</title><link rel="stylesheet" href="/static/style.css"></head>
+<title>{title} · Chartproof</title><link rel="icon" href="/static/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/style.css"></head>
 <body><main class="error-page"><div class="error-card">
-<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7.5" fill="#0071e3"/><path d="M12 8h6l5 5v10a1 1 0 0 1-1 1H12a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m14 17 2 2 4-4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Chartproof</a>
+<a class="brand" href="/"><img class="brand-mark" src="/static/logo.svg" alt="">Chart<span class="brand-proof">proof</span></a>
 <span class="tile"><svg class="icon lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>
 <h1>{title}</h1><p>{text}</p>
 <div class="toolbar"><a class="btn primary" href="/app">Go to the app</a><a class="btn" href="/">Home page</a></div>

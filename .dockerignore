@@ -6,3 +6,4 @@
 output
 **/__pycache__
 brag-output*
+.security-audit

@@ -2,6 +2,14 @@
 
 Project rules: `.cursor/rules/pa-packet.mdc`. Read them first.
 
+## Security: always use the security-audit skill
+
+Before writing or changing any code (Python, JS, HTML, SQL, Dockerfile, compose, CI or deployment config), invoke
+the `security-audit` skill in guidance mode: name the trust boundaries the change touches and check it against the
+skill's attack classes and the matching companion file. It is Cloudflare's skill; the local copy in
+`.claude/skills/security-audit/` is gitignored. A full audit runs only when asked and writes to `.security-audit/`
+(also gitignored).
+
 ## Frontend: always use the apple-design skill
 
 Any change to `web/` (HTML, CSS, JS) or to HTML the server renders (`ERROR_PAGE` in `pa_packet/web.py`) follows

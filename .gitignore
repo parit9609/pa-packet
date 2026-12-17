@@ -3,3 +3,8 @@ __pycache__/
 output/
 .venv/
 brag-output*/
+# security-audit skill (local copy of Cloudflare's) and its audit reports stay out of git
+.claude/skills/security-audit/
+.cursor/rules/security-audit.mdc
+.security-audit/
+.claude/agents/audit-worker.md

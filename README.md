@@ -1,6 +1,6 @@
-# PA-Packet
+# Chartproof
 
-A prior-authorization documentation agent that works on **synthetic** patient data only.
+Chartproof (repo: pa-packet) is a prior-authorization documentation agent that works on **synthetic** patient data only.
 
 **Like you're 10:** before insurance pays for a scan, a clinic fills in a long form.
 This AI fills it from a pretend patient's records, shows where each answer came from,
@@ -16,7 +16,7 @@ and waits for a human to approve it.
 
 ## Architecture
 
-![PA-Packet architecture: human review over verification, drafting queue, a read-only-tool agent, and FHIR records](docs/architecture.svg)
+![Chartproof architecture: human review over verification, drafting queue, a read-only-tool agent, and FHIR records](docs/architecture.svg)
 
 The agent drafts each criterion as met, not met, or insufficient, with a citation
 for every answer. A separate check verifies each citation, the policy rule decides

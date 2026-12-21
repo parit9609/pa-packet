@@ -3,6 +3,7 @@
 **Prior authorization, with the evidence attached.** Chartproof is a prior-authorization documentation agent
 for MRI requests (lumbar spine and knee) that works on **synthetic** patient data only. This repository is
 `pa-packet`.
+Chartproof (repo: pa-packet) is a prior-authorization documentation agent that works on **synthetic** patient data only.
 
 **Like you're 10:** before insurance pays for a scan, a clinic fills in a long form.
 This AI fills it from a pretend patient's records, shows where each answer came from,
@@ -53,6 +54,16 @@ sends it back. It never sends anything to an insurer.
 1. Every "met" or "not met" answer cites a record ID.
 2. If the evidence is missing, it answers "insufficient".
 3. Nothing is submitted without human approval.
+
+## Architecture
+
+![Chartproof architecture: human review over verification, drafting queue, a read-only-tool agent, and FHIR records](docs/architecture.svg)
+
+The agent drafts each criterion as met, not met, or insufficient, with a citation
+for every answer. A separate check verifies each citation, the policy rule decides
+the outcome, and a human approves the packet. Drafts run through a restart-safe
+queue with time, token and cost tracking, and the app can export the coverage
+check and questionnaire in standard FHIR shapes (CRD / DTR).
 
 ## Run the starter test
 Needs Python 3.10 or newer. No packages to install (the web app tests are skipped without them).

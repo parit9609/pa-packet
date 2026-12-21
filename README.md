@@ -1,5 +1,8 @@
 # Chartproof
 
+**Prior authorization, with the evidence attached.** Chartproof is a prior-authorization documentation agent
+for MRI requests (lumbar spine and knee) that works on **synthetic** patient data only. This repository is
+`pa-packet`.
 Chartproof (repo: pa-packet) is a prior-authorization documentation agent that works on **synthetic** patient data only.
 
 **Like you're 10:** before insurance pays for a scan, a clinic fills in a long form.
@@ -8,6 +11,44 @@ and waits for a human to approve it.
 
 > **Research demo — synthetic data only.** Not medical or billing advice. Never add real patient data or API keys.
 > Security rules and how to report a problem: [SECURITY.md](SECURITY.md). Licence: MIT ([LICENSE](LICENSE)).
+
+### What it does
+Before an insurer pays for an MRI, the clinic has to show that the patient meets the insurer's criteria: how
+long the pain has lasted, which treatment was tried, when the patient was last examined, and whether there are
+warning signs. Staff usually dig those answers out of the chart and retype them into the insurer's form.
+Chartproof reads the chart against the coverage policy and drafts an answer to every criterion: met, not met
+or insufficient. It cites the record behind each answer and hands the packet to a person, who approves it or
+sends it back. It never sends anything to an insurer.
+
+### How it works
+1. **The order arrives.** An MRI request (CPT 72148 or 73721) opens a packet under the policy version in force
+   that day. A coverage check says whether prior authorization is needed, in the shape of a CDS Hooks card
+   (Da Vinci CRD).
+2. **Claude reads the policy and the chart** through a read-only MCP server over a HAPI FHIR R4 server. It
+   has five tools: `get_policy`, `get_request`, `search_records`, `read_note` and `check_answer`. It reads a
+   note in full before citing it, and it cannot change a record or send anything.
+3. **Every criterion gets an answer** with the record IDs that support it. Missing evidence means
+   "insufficient"; nothing is guessed.
+4. **Code checks every citation.** The record must exist, belong to this patient and not be marked entered in
+   error. A failed check counts the answer as insufficient until a person reviews it.
+5. **A reviewer decides** in the web app. They open the evidence, confirm or change each answer, then approve
+   or send back. A packet can be printed or saved as a PDF, or exported as a FHIR QuestionnaireResponse
+   (Da Vinci DTR).
+
+### How it is operated
+- **Stack:** a Python 3.12 Starlette app ([pa_packet/web.py](pa_packet/web.py)) serves plain HTML, CSS and JS
+  from [web/](web/). The chart lives on HAPI FHIR. Accounts, packets, policies and the audit log live in
+  Postgres (a local container or Neon), with SQLite as the offline fallback. Claude runs as `claude -p` on the
+  owner's Claude plan, so there is no API key.
+- **Running it:** `docker compose up -d --build` starts FHIR, Postgres and the app at http://127.0.0.1:8000.
+  `adduser` creates the first admin. See [Run everything in Docker](#run-everything-in-docker-fhir--app--postgres).
+- **People:** the server checks four roles (admin, staff, reviewer, viewer) on every request, and two-step
+  sign-in is available. Staff add patients, chart records and requests. "Ask Claude to draft" puts a packet in
+  a queue that a worker drafts one at a time. Reviewers approve or send back.
+- **Accountability:** every sign-in, chart change, Claude run, review and decision goes into an audit log that
+  the database will not let anyone edit or delete. Daily backups can be restored.
+- **Quality:** 69 synthetic test cases (53 lumbar, 16 knee) with hand-written answers score the agent. Every
+  push runs lint, type checks, a dependency audit, the tests and an evaluation replay.
 
 ## Rules the agent must follow
 1. Every "met" or "not met" answer cites a record ID.
